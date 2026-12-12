@@ -2,6 +2,8 @@
   "iss": "https://router.test",
   "aud": "road-test",
   "sub": "1234",
+  "iat": 1797062400,
+  "exp": 1797067800,
   "name": "07王小明",
   "class_id": 56,
   "class_name": "週一 程式設計",

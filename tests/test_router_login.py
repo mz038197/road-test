@@ -1,7 +1,7 @@
 """真的 router 的學生登入（`openid student`，road-test ADR 0004）：對照 token 交換和 Student ID Token 的回應範例。
 
-router 沒有這兩份範例。tests/contracts/oauth-token/student-accepted.json 和 id-token/student-claims.json 照
-vans_coding_router 的 oauth_use_case.py（_student_identity_token、_student_id_token、TokenRequestError）寫的。
+tests/contracts/oauth-token/student-accepted.json 和 id-token/student-claims.json 從
+vans_coding_router 的 docs/contracts 複製（router commit 930679b）。測試用自己簽的 token、iat 和 exp 取代範例裡的值。
 ID token 的驗法和老師的一樣（JWKS、RS256／ES256、kid），那些情況在 test_router_teacher.py 也有測。
 """
 import base64
