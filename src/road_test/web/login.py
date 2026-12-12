@@ -23,7 +23,8 @@ from fastapi.responses import RedirectResponse, Response
 
 from road_test.web.oauth import LoginFailure, StudentGrant, TeacherGrant
 from road_test.web.router import Router
-from road_test.web.student_check import UNAVAILABLE_REASON, Identity, Refusal
+from road_test.web.router_client import UNAVAILABLE_REASON, Refusal
+from road_test.web.student_check import Identity
 
 OLD_CLASSROOM_COOKIE = "road_test_classroom"  # ADR 0003 的課堂金鑰 cookie，只剩刪掉它
 STUDENT_COOKIE = "road_test_student"

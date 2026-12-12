@@ -1,6 +1,6 @@
 """路考網站這個 OAuth Client：到 router 登入、用授權碼換 ID token 並驗過（road-test ADR 0003、0004，router ADR 0094、0109）。
 
-  VCR_URL                  router 的網址，見 student_check.py
+  VCR_URL                  router 的網址，見 router_client.py
   VCR_OAUTH_CLIENT_ID      在 router 登記的 client id，預設 road-test
   VCR_OAUTH_CLIENT_SECRET  client secret（Fly secret，不進 git）
   ROAD_TEST_PUBLIC_URL     路考網站的公開網址，預設 https://lukao.vanscoding.com；callback 要跟 router 登記的一樣
@@ -16,7 +16,7 @@ from urllib.parse import quote_plus, urlencode
 import httpx
 import jwt
 
-from road_test.web.student_check import DEFAULT_URL, TIMEOUT_SECONDS, UNAVAILABLE_REASON
+from road_test.web.router_client import DEFAULT_URL, TIMEOUT_SECONDS, UNAVAILABLE_REASON
 
 DEFAULT_CLIENT_ID = "road-test"
 DEFAULT_PUBLIC_URL = "https://lukao.vanscoding.com"

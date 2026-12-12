@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from road_test.web import main
 from road_test.web.app import RoadTest, create_app
 from road_test.web.router import DEV_STUDENT, DEV_TEACHER, FakeRouter, router_from_env, seat_of
-from road_test.web.student_check import Refusal
+from road_test.web.router_client import Refusal
 
 from conftest import (ENDED_STUDENT, FRAME_COUNT, STUDENT, TEACHER_COOKIE_SECRET, FakeDetector, accepted, as_student,
                       contract)

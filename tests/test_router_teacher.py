@@ -16,10 +16,10 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from road_test.web.student_check import ClassRef, Refusal
+from road_test.web.router_client import Refusal
 from road_test.web.oauth import LoginFailure, TeacherGrant
 from road_test.web.router import router_from_env
-from road_test.web.teacher_classes import ManagedClasses
+from road_test.web.teacher_classes import ClassRef, ManagedClasses
 
 CONTRACTS = Path(__file__).parent / "contracts"
 SECRET = "oauth-client-secret-for-tests"

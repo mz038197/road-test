@@ -29,8 +29,9 @@ from road_test.web.login import (ADMIN_PATH, ATTEMPT_NOTICES, NOTICE_HEADER, NOT
                                  StudentCookie, TeacherCookie, TeacherSession, back_home, clear_marker,
                                  clear_old_cookie, clear_student_cookie, has_marker, login_routes, require_student)
 from road_test.web.router import Router
-from road_test.web.student_check import UNAVAILABLE_REASON, ClassRef, Identity, Refusal
-from road_test.web.teacher_classes import ManagedClasses
+from road_test.web.router_client import UNAVAILABLE_REASON, Refusal
+from road_test.web.student_check import Identity
+from road_test.web.teacher_classes import ClassRef, ManagedClasses
 from road_test.web.upload_limit import UploadLimit
 from road_test.web.results import score_result
 from road_test.web.settings import DEFAULT_MAX_UPLOAD_MB

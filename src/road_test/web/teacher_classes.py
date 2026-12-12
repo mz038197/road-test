@@ -3,16 +3,22 @@
 回傳 ManagedClasses（admin 是所有班級）或 Refusal（不是老師，或 router 連不上）。
 """
 import logging
-import threading
 import time
 from dataclasses import dataclass
 from typing import Callable
 
 import httpx
 
-from road_test.web.student_check import KEEP_SECONDS, TIMEOUT_SECONDS, UNAVAILABLE, ClassRef, Refusal, post_within
+from road_test.web.router_client import TIMEOUT_SECONDS, UNAVAILABLE, KeptAnswers, Refusal, post_within
 
 log = logging.getLogger(__name__)  # road_test 底下的 ERROR 會送到 vans-signals（signals.py）
+
+
+@dataclass(frozen=True)
+class ClassRef:
+    """老師能管理的一個班級：router 的 class_id 和班級名稱。"""
+    id: int
+    name: str
 
 
 @dataclass(frozen=True)
@@ -28,22 +34,10 @@ class TeacherClasses:
         self._credential = credential
         self._http = httpx.Client(transport=transport, timeout=deadline)
         self._deadline = deadline
-        self._clock = clock
-        self._kept: dict[int, tuple[float, ManagedClasses]] = {}  # user id → (到期時間, 班級)
-        self._lock = threading.Lock()
+        self._kept: KeptAnswers[int, ManagedClasses] = KeptAnswers(clock)  # user id → 班級
 
     def of(self, user_id: int) -> ManagedClasses | Refusal:
-        now = self._clock()
-        with self._lock:
-            kept = self._kept.get(user_id)
-        if kept and kept[0] > now:
-            return kept[1]
-        answer = self._ask(user_id)
-        if isinstance(answer, ManagedClasses):
-            with self._lock:
-                self._kept = {u: k for u, k in self._kept.items() if k[0] > now}
-                self._kept[user_id] = (now + KEEP_SECONDS, answer)
-        return answer
+        return self._kept.get(user_id, lambda: self._ask(user_id))
 
     def _ask(self, user_id: int) -> ManagedClasses | Refusal:
         try:

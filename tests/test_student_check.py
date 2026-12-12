@@ -13,7 +13,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from road_test.web.student_check import Identity, Refusal, StudentCheck
+from road_test.web.router_client import Refusal
+from road_test.web.student_check import Identity, StudentCheck
 
 CONTRACTS = Path(__file__).parent / "contracts" / "student-check"
 CREDENTIAL = "road-test-credential"

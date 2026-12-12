@@ -3,7 +3,7 @@
 正式環境接真的 router（RealRouter），測試和本機開發接假的 router（FakeRouter）。
 
   ROAD_TEST_ROUTER  real（預設）或 fake。fake 只能在本機用：在 Fly 上（有 FLY_APP_NAME）會拒絕啟動
-  VCR_URL、VCR_SERVICE_CREDENTIAL  真的 router，見 student_check.py
+  VCR_URL、VCR_SERVICE_CREDENTIAL  真的 router，見 router_client.py
   VCR_OAUTH_CLIENT_ID、VCR_OAUTH_CLIENT_SECRET、ROAD_TEST_PUBLIC_URL  登入，見 oauth.py
 """
 import base64
@@ -16,7 +16,8 @@ from urllib.parse import urlencode
 
 from road_test.web.oauth import (CALLBACK_PATH, REFUSED, UNAVAILABLE_LOGIN, LoginFailure, OAuthClient, StudentGrant,
                                  TeacherGrant)
-from road_test.web.student_check import DEFAULT_URL, UNAVAILABLE, Identity, Refusal, StudentCheck, read_answer
+from road_test.web.router_client import DEFAULT_URL, UNAVAILABLE, Refusal
+from road_test.web.student_check import Identity, StudentCheck, read_answer
 from road_test.web.teacher_classes import ManagedClasses, TeacherClasses
 from road_test.web.teacher_classes import read_answer as read_classes
 
