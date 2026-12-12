@@ -23,6 +23,12 @@ CLASSROOM_KIND = "classroom"
 
 log = logging.getLogger(__name__)  # road_test 底下的 ERROR 會送到 vans-signals（signals.py）
 
+# router 這樣回，是 road-test 自己設錯，不是 router 故障：寫進 Signal，才看得出要改哪裡
+MISCONFIGURED = {
+    401: "（router 不認得 road-test 的 Service Credential：檢查 Fly secret VCR_SERVICE_CREDENTIAL）",
+    400: "（router 說 road-test 送出的請求格式不對）",
+}
+
 
 @dataclass(frozen=True)
 class ClassRef:
@@ -115,8 +121,9 @@ class StudentCheck:
         except httpx.HTTPError as e:  # 連不上、逾時
             log.error("Student Check 失敗（%s）：%s，%s", self._url, type(e).__name__, who)
             return UNAVAILABLE
-        if response.status_code != 200:  # 5xx、429；401 是 Service Credential 設錯；400 是我們送錯
-            log.error("Student Check 失敗（%s）：HTTP %s，%s", self._url, response.status_code, who)
+        if response.status_code != 200:  # 5xx、429；401、400 是 road-test 設錯，學生看到的一樣，Signal 說清楚原因
+            cause = MISCONFIGURED.get(response.status_code, "")
+            log.error("Student Check 失敗（%s）：HTTP %s%s，%s", self._url, response.status_code, cause, who)
             return UNAVAILABLE
         try:
             answer = read_answer(response.json())

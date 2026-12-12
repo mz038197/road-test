@@ -136,6 +136,19 @@ def test_router_errors_count_as_unavailable(status: int, body: dict, caplog) -> 
     assert_unavailable_with_one_error(student_check(FakeRouter(body, status=status)).check(1234, 789), caplog)
 
 
+@pytest.mark.parametrize("status, body, cause", [
+    (401, contract("unauthorized"), "VCR_SERVICE_CREDENTIAL"),
+    (400, contract("bad-request"), "road-test 送出的請求"),
+])
+def test_a_road_test_misconfiguration_looks_like_an_outage_but_names_the_cause(status, body, cause, caplog) -> None:
+    answer = student_check(FakeRouter(body, status=status)).check(1234, 789)
+
+    assert answer == UNAVAILABLE, "學生看到的跟 router 故障一樣：不登出"
+    sent = errors(caplog)
+    assert len(sent) == 1
+    assert cause in sent[0].getMessage(), "Signal 要說是 road-test 設錯，不只是 HTTP 代碼"
+
+
 @pytest.mark.parametrize("body", [
     {"accepted": True},
     {**contract("accepted"), "student_id": 9999},
