@@ -12,9 +12,9 @@ from fastapi.testclient import TestClient
 
 from road_test.detector import ModelRejected
 from road_test.web.app import RoadTest, create_app
-from road_test.web.key_check import KeyCheck
 from road_test.web.oauth import OAuthClient, TeacherGrant
-from road_test.web.router import FakeRouter, RealRouter
+from road_test.web.router import FakeRouter, RealRouter, seat_of
+from road_test.web.student_check import Identity, StudentCheck
 from road_test.web.teacher_classes import TeacherClasses
 
 CLASSES = ["car", "pedestrian", "bicyclist", "sign"]
@@ -58,16 +58,17 @@ def model(boxes: dict | None = None, names: list[str] = CLASSES, crash: bool = F
     return json.dumps({"names": names, "boxes": boxes, "crash": crash}).encode()
 
 
-# 金鑰：假的 router 依金鑰回答 router 的合約範例檔（tests/contracts/key-check/，複製自 router 的 docs/contracts/key-check/）
-CONTRACTS = Path(__file__).parent / "contracts" / "key-check"
-TEACHER_KEY = "vcr_sk_teacher" + "t" * 40      # 個人金鑰，管理 56「週一 程式設計」、57「週三 進階班」
-ADMIN_KEY = "vcr_sk_admin00" + "a" * 40        # admin 的個人金鑰：classes 是所有班級
-NO_CLASS_KEY = "vcr_sk_nocls0" + "n" * 40      # 只有學生身分的人的個人金鑰：classes 是空的
-CLASSROOM_KEY = "vcr_sk_class0" + "c" * 40     # 課堂金鑰，56 班的學生 1234
-CLASSMATE_KEY = "vcr_sk_mate00" + "m" * 40     # 課堂金鑰，56 班的學生 1235
-THIRD_KEY = "vcr_sk_third0" + "h" * 40         # 課堂金鑰，56 班的學生 1236
-OTHER_CLASS_KEY = "vcr_sk_other0" + "o" * 40   # 課堂金鑰，57 班的學生 2001
-DOWN_KEY = "vcr_sk_down00" + "d" * 40          # router 對這把金鑰回 503
+# 學生：假的 router 的 Student Check 依 (student_id, class_session_id) 回答 router 的合約範例檔
+# （tests/contracts/student-check/，複製自 router 的 docs/contracts/student-check/）
+CONTRACTS = Path(__file__).parent / "contracts" / "student-check"
+STUDENT = Identity(1234, 56, 789, "小明")              # 56 班的學生
+CLASSMATE = Identity(1235, 56, 789, "小華")
+THIRD_STUDENT = Identity(1236, 56, 789, "小美")
+OTHER_CLASS_STUDENT = Identity(2001, 57, 790, "別班的")  # 57 班的學生
+DOWN_STUDENT = Identity(1299, 56, 789, "")             # router 問到這個學生時回 503
+ENDED_STUDENT = Identity(1298, 56, 788, "")            # router 說他這堂課已經結束
+# 老師的代號：signed_in() 用它拿老師 cookie
+TEACHER_KEY, ADMIN_KEY, NO_CLASS_KEY = "teacher", "admin", "teacher-without-classes"
 ALL_CLASSES = [{"id": 56, "name": "週一 程式設計"}, {"id": 57, "name": "週三 進階班"}, {"id": 58, "name": "週五 別人的班"}]
 
 
@@ -75,18 +76,16 @@ def contract(name: str) -> dict:
     return json.loads((CONTRACTS / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def router_answers() -> dict[str, dict]:
-    personal = contract("personal-accepted")
-    return {
-        TEACHER_KEY: personal,
-        ADMIN_KEY: {**personal, "user_id": 1, "is_admin": True, "classes": ALL_CLASSES},
-        NO_CLASS_KEY: {**personal, "user_id": 77, "classes": []},
-        CLASSROOM_KEY: {**contract("classroom-accepted"), "display_name": "小明"},
-        CLASSMATE_KEY: {**contract("classroom-accepted"), "student_id": 1235, "display_name": "小華"},
-        THIRD_KEY: {**contract("classroom-accepted"), "student_id": 1236, "display_name": "小美"},
-        OTHER_CLASS_KEY: {**contract("classroom-accepted"), "student_id": 2001, "class_id": 57, "class_session_id": 790,
-                          "display_name": "別班的"},
-    }
+def accepted(student: Identity) -> dict:
+    """router 的 Student Check 對這個學生的通過回應。"""
+    return {**contract("accepted"), "student_id": student.student_id, "class_id": student.class_id,
+            "class_session_id": student.class_session_id, "display_name": student.display_name}
+
+
+def router_answers() -> dict[tuple[int, int], dict]:
+    answers = {seat_of(s): accepted(s) for s in (STUDENT, CLASSMATE, THIRD_STUDENT, OTHER_CLASS_STUDENT)}
+    answers[seat_of(ENDED_STUDENT)] = contract("refused")
+    return answers
 
 
 def teacher_contract(name: str) -> dict:
@@ -103,62 +102,78 @@ TEACHERS = {
 }
 
 
-def fake_router() -> RealRouter:
-    """假的 router：只換掉 HTTP 那一層，網站自己的 Key Check 用戶端（快取、記錄、錯誤處理）照樣跑。"""
-    answers = router_answers()
+def fake_router(answers: dict | None = None, student_check_clock=None) -> RealRouter:
+    """假的 router：只換掉 HTTP 那一層，網站自己的 Student Check 用戶端（快取、記錄、錯誤處理）照樣跑。
+    answers 是 {(student_id, class_session_id): Student Check 的回應}，可以在測試中改。"""
+    answers = router_answers() if answers is None else answers
 
     def http(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
         if request.url.path == "/internal/teacher-classes":
-            answer = TEACHERS.get(json.loads(request.content)["user_id"])
+            answer = TEACHERS.get(body["user_id"])
             return httpx.Response(200, json=answer or teacher_contract("refused"))
-        key = json.loads(request.content)["api_key"]
-        if key == DOWN_KEY:
+        assert request.url.path == "/internal/student-check", request.url
+        seat = (body["student_id"], body["class_session_id"])
+        if seat == seat_of(DOWN_STUDENT):
             return httpx.Response(503)
-        return httpx.Response(200, json=answers.get(key, contract("refused")))
+        return httpx.Response(200, json=answers.get(seat, {**contract("refused"), "reason": "invalid",
+                                                           "message": "無效的 API 金鑰"}))
 
     transport = httpx.MockTransport(http)
-    return RealRouter(KeyCheck("https://router.test", "road-test-credential", transport=transport),
+    clock = {"clock": student_check_clock} if student_check_clock else {}
+    return RealRouter(StudentCheck("https://router.test", "road-test-credential", transport=transport, **clock),
                       OAuthClient("https://router.test", "road-test", "client-secret", "https://site.test",
                                   transport=transport),
                       TeacherClasses("https://router.test", "road-test-credential", transport=transport))
 
 
-def bearer(key: str) -> dict:
+def bearer(key) -> dict:
     return {"Authorization": f"Bearer {key}"}
 
 
-def as_student(key: str) -> dict:
-    """登入的學生：課堂金鑰在 cookie 裡。"""
-    return {"Cookie": f"road_test_classroom={key}"}
-
-
-# 測試站共用的老師 cookie 簽章密語；cookie 是走一次真的登入流程拿到的（見 teacher_cookies）
+# 測試站共用的 cookie 簽章密語；老師和學生的 cookie 都是走一次真的登入流程拿到的（見 cookie_jar）
 TEACHER_COOKIE_SECRET = "teacher-cookie-secret-for-tests"
 TEACHER_USERS = {TEACHER_KEY: TEACHER_ID, ADMIN_KEY: ADMIN_ID, NO_CLASS_KEY: NO_CLASS_ID}
 _teacher_cookies: dict[int, str] = {}
+_student_cookies: dict[Identity, str] = {}
+_login: dict = {}
 
 
 @pytest.fixture(scope="session", autouse=True)
-def teacher_cookies(tmp_path_factory):
-    """每位測試老師登入一次，留下 cookie。後面的測試帶它進後台，不用每次跑登入。"""
-    data = tmp_path_factory.mktemp("teacher-login")
+def cookie_jar(tmp_path_factory):
+    """每位測試老師登入一次，留下 cookie；學生第一次用到時登入一次。後面的測試帶 cookie 進來，不用每次跑登入。"""
+    data = tmp_path_factory.mktemp("login")
     (data / "answers").mkdir()
     router = FakeRouter({})
     app = create_app(data, load_detector=FakeDetector, workers=0, router=router,
                      cookie_secret=TEACHER_COOKIE_SECRET,
                      road_tests={"mock": RoadTest("mock", "Mini", FRAME_COUNT)})
-    for user_id in TEACHER_USERS.values():
-        router.teacher_login_as = TeacherGrant(user_id, "測試老師")
-        with TestClient(app, base_url="https://testserver") as c:
-            c.get("/auth/teacher/login")
+    with TestClient(app, base_url="https://testserver", follow_redirects=False) as c:
+        _login.update(router=router, client=c)
+        for user_id in TEACHER_USERS.values():
+            router.teacher_login_as = TeacherGrant(user_id, "測試老師")
+            c.get(c.get("/auth/teacher/login").headers["location"])
             _teacher_cookies[user_id] = c.cookies["road_test_teacher"]
+            c.cookies.clear()
+        yield
 
 
-def signed_in(key: str) -> dict:
-    """這個人的憑證：老師帶老師 cookie，學生帶放課堂金鑰的 cookie。"""
-    if key in TEACHER_USERS:
-        return {"Cookie": f"road_test_teacher={_teacher_cookies[TEACHER_USERS[key]]}"}
-    return as_student(key)
+def as_student(student: Identity) -> dict:
+    """登入的學生：網站自己簽章的學生 cookie（到期是這堂課結束，假的 router 給 3 小時）。"""
+    if student not in _student_cookies:
+        c = _login["client"]
+        _login["router"].login_as = student
+        c.get(c.get("/auth/student/login").headers["location"])
+        _student_cookies[student] = c.cookies["road_test_student"]
+        c.cookies.clear()
+    return {"Cookie": f"road_test_student={_student_cookies[student]}"}
+
+
+def signed_in(who) -> dict:
+    """這個人的憑證：老師帶老師 cookie，學生帶學生 cookie。"""
+    if who in TEACHER_USERS:
+        return {"Cookie": f"road_test_teacher={_teacher_cookies[TEACHER_USERS[who]]}"}
+    return as_student(who)
 
 
 @pytest.fixture
@@ -195,7 +210,7 @@ def client(open_site) -> TestClient:
 
 
 # 交件測試用的班級：56 班（TEACHER_KEY 管）有 01、02、03 三組，每組一個學生
-STUDENTS = {"01": CLASSROOM_KEY, "02": CLASSMATE_KEY, "03": THIRD_KEY}
+STUDENTS = {"01": STUDENT, "02": CLASSMATE, "03": THIRD_STUDENT}
 CLASS_ID = 56
 
 
@@ -212,7 +227,7 @@ def seat(client: TestClient) -> None:
 
 def submit(client: TestClient, group: str = "01", content: bytes | None = None,
            filename: str = "best.onnx", conf: float | None = None, kind: str = "mock", confirm: bool = True):
-    """這組的學生用課堂金鑰交件。正式路考預設勾了「交了就不能重交」的確認（confirm=False 就是沒勾）。"""
+    """這組的學生交件。正式路考預設勾了「交了就不能重交」的確認（confirm=False 就是沒勾）。"""
     seat(client)
     data = {"kind": kind}
     if conf is not None:
@@ -229,7 +244,7 @@ def run_queue(client: TestClient) -> None:
 
 
 def as_group(group: str) -> dict:
-    """這組的學生的課堂金鑰。"""
+    """這組的學生的 cookie。"""
     return as_student(STUDENTS[group])
 
 

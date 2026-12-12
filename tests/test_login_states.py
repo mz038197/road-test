@@ -1,4 +1,4 @@
-"""登入的各種狀態，全部從 HTTP 看：課堂結束、router 故障、金鑰被拒、沒登入能看到什麼、顯示名稱跟著 router。"""
+"""登入的各種狀態，全部從 HTTP 看：課堂結束、router 故障、學生被拒、沒登入能看到什麼、顯示名稱跟著 router、舊的 cookie。"""
 import hashlib
 import hmac
 import re
@@ -12,18 +12,18 @@ from road_test.web import main
 from road_test.web.app import RoadTest, create_app
 from road_test.web.login import _seal
 from road_test.web.oauth import TeacherGrant
-from road_test.web.router import FakeRouter
+from road_test.web.router import FakeRouter, seat_of
 
-from conftest import CLASSROOM_KEY, DOWN_KEY, FRAME_COUNT, FakeDetector, model, router_answers, run_queue, teacher_contract
+from conftest import STUDENT, DOWN_STUDENT, ENDED_STUDENT, FRAME_COUNT, FakeDetector, model, router_answers, run_queue, teacher_contract
 
 SITTING = 5400
 ONE_WEEK = 7 * 24 * 3600
 EXPIRED = "這堂課已經結束，或登入已失效，請重新登入"
 OUTAGE = "驗證服務暫時無法使用"
-KEY_COOKIE = "road_test_classroom"
+KEY_COOKIE = "road_test_student"
+OLD_COOKIE = "road_test_classroom"
 MARKER_COOKIE = "road_test_signed_in"
 TEACHER_SECRET = "teacher-cookie-secret-for-this-test"
-ENDED_KEY = "vcr_sk_ended"
 LOGIN_LINK = 'href="/auth/student/login"'
 
 
@@ -32,7 +32,7 @@ def fake(data_dir) -> FakeRouter:
     (data_dir / "videos").mkdir()
     (data_dir / "videos" / "0016E5.mp4").write_bytes(b"training video")
     (data_dir / "videos" / "Mini.mp4").write_bytes(b"mini video")
-    return FakeRouter(router_answers(), down={DOWN_KEY}, login_as=CLASSROOM_KEY, expires_in=SITTING,
+    return FakeRouter(router_answers(), down={seat_of(DOWN_STUDENT)}, login_as=STUDENT, expires_in=SITTING,
                       teacher_login_as=TeacherGrant(42, "陳老師"), teachers={42: teacher_contract("accepted")})
 
 
@@ -67,7 +67,7 @@ def sign_in_teacher(client) -> None:
 
 
 def class_ended(client) -> None:
-    """瀏覽器在 expires_in 到了之後把課堂金鑰的 cookie 丟掉，標記還在。"""
+    """瀏覽器在 ID token 的 exp 到了之後把學生 cookie 丟掉，標記還在。"""
     client.cookies.delete(KEY_COOKIE)
 
 
@@ -137,7 +137,7 @@ def test_a_first_time_visitor_is_asked_to_log_in(site, path: str) -> None:
     assert "請先登入" in site.get("/?notice=login_required").text
 
 
-def test_signing_out_clears_the_key_and_the_marker(site) -> None:
+def test_signing_out_clears_the_student_cookie_and_the_marker(site) -> None:
     sign_in_student(site)
 
     response = site.post("/auth/logout")
@@ -150,7 +150,7 @@ def test_signing_out_clears_the_key_and_the_marker(site) -> None:
 
 
 def test_during_an_outage_the_header_says_so_and_keeps_the_cookie(site, fake) -> None:
-    fake.login_as = DOWN_KEY
+    fake.login_as = DOWN_STUDENT
     sign_in_student(site)
 
     response = site.get("/api/me")
@@ -161,7 +161,7 @@ def test_during_an_outage_the_header_says_so_and_keeps_the_cookie(site, fake) ->
 
 
 def test_during_an_outage_the_home_page_says_so_and_does_not_offer_login(site, fake) -> None:
-    fake.login_as = DOWN_KEY
+    fake.login_as = DOWN_STUDENT
     sign_in_student(site)
 
     page = site.get("/")
@@ -172,7 +172,7 @@ def test_during_an_outage_the_home_page_says_so_and_does_not_offer_login(site, f
 
 @pytest.mark.parametrize("path", ["/brief", "/submit.html", "/result.html"])
 def test_during_an_outage_a_page_stays_put_and_says_so(site, fake, path: str) -> None:
-    fake.login_as = DOWN_KEY
+    fake.login_as = DOWN_STUDENT
     sign_in_student(site)
 
     page = site.get(path)
@@ -225,19 +225,19 @@ def test_a_teacher_opens_the_pages_too(site) -> None:
     assert site.get("/result.html").status_code == 200
 
 
-# 被拒的金鑰到處都清
+# 被拒的學生 cookie 到處都清
 
 
 @pytest.mark.parametrize("path", ["/", "/api/me", "/brief", "/submit.html", "/api/student", "/downloads/train_yolo.py"])
-def test_a_refused_key_is_cleared_everywhere(site, fake, path: str) -> None:
-    fake.login_as = ENDED_KEY
+def test_a_refused_student_is_cleared_everywhere(site, fake, path: str) -> None:
+    fake.login_as = ENDED_STUDENT
     sign_in_student(site)
 
-    assert cleared(site.get(path), KEY_COOKIE), f"{path} 要清掉被拒的金鑰"
+    assert cleared(site.get(path), KEY_COOKIE), f"{path} 要清掉被拒的學生 cookie"
 
 
-def test_the_home_page_explains_a_refused_key(site, fake) -> None:
-    fake.login_as = ENDED_KEY
+def test_the_home_page_explains_a_refused_student(site, fake) -> None:
+    fake.login_as = ENDED_STUDENT
     sign_in_student(site)
 
     page = site.get("/")
@@ -246,8 +246,8 @@ def test_the_home_page_explains_a_refused_key(site, fake) -> None:
     assert cleared(page, MARKER_COOKIE)
 
 
-def test_a_refused_key_seen_by_the_header_still_explains_itself_on_the_next_page(site, fake) -> None:
-    fake.login_as = ENDED_KEY
+def test_a_refused_student_seen_by_the_header_still_explains_itself_on_the_next_page(site, fake) -> None:
+    fake.login_as = ENDED_STUDENT
     sign_in_student(site)
 
     assert site.get("/api/me").json() == {"role": None}
@@ -255,9 +255,12 @@ def test_a_refused_key_seen_by_the_header_still_explains_itself_on_the_next_page
     assert notice_of(site.get("/brief")) == "expired"
 
 
-def test_a_teacher_with_a_refused_demo_key_has_it_cleared_and_stays_a_teacher(site, fake) -> None:
+def test_a_teacher_with_a_refused_demo_login_has_it_cleared_and_stays_a_teacher(site, fake) -> None:
+    fake.login_as = ENDED_STUDENT
+    sign_in_student(site)
     sign_in_teacher(site)
-    both = {"Cookie": f"road_test_teacher={site.cookies['road_test_teacher']}; {KEY_COOKIE}={ENDED_KEY}"}
+    both = {"Cookie": f"road_test_teacher={site.cookies['road_test_teacher']}; {KEY_COOKIE}={site.cookies[KEY_COOKIE]}"}
+    site.cookies.clear()
 
     for path in ("/", "/api/me"):
         assert cleared(site.get(path, headers=both), KEY_COOKIE), path
@@ -300,7 +303,7 @@ def test_production_starts_with_the_one_cookie_secret(monkeypatch, data_dir) -> 
     assert app.title
 
 
-# 顯示名稱每次 Key Check 都跟著 router
+# 顯示名稱每次 Student Check 都跟著 router
 
 
 def joined(site) -> None:
@@ -313,11 +316,11 @@ def stored_name(site) -> str:
 
 
 def renamed(fake, name: str) -> None:
-    fake._answers[CLASSROOM_KEY] = {**fake._answers[CLASSROOM_KEY], "display_name": name}
+    fake._answers[seat_of(STUDENT)] = {**fake._answers[seat_of(STUDENT)], "display_name": name}
 
 
 @pytest.mark.parametrize("path", ["/api/me", "/", "/brief", "/submit.html"])
-def test_the_display_name_updates_wherever_the_key_is_checked(site, fake, path: str) -> None:
+def test_the_display_name_updates_wherever_the_student_is_checked(site, fake, path: str) -> None:
     sign_in_student(site)
     joined(site)
     renamed(fake, "王小明")
@@ -368,3 +371,43 @@ def test_a_teacher_cookie_in_the_old_format_is_just_signed_out(site) -> None:
     response = site.get("/api/me", headers={"Cookie": f"road_test_teacher={old}"})
 
     assert (response.status_code, response.json()) == (200, {"role": None})
+
+
+OLD_KEY = "vcr_sk_" + "o" * 48
+
+
+@pytest.mark.parametrize("path", ["/", "/api/me", "/brief", "/api/student", "/downloads/train_yolo.py", "/style.css"])
+def test_the_old_classroom_key_cookie_is_deleted_wherever_it_shows_up(site, path: str) -> None:
+    response = site.get(path, headers={"Cookie": f"{OLD_COOKIE}={OLD_KEY}"})
+
+    assert cleared(response, OLD_COOKIE), f"{path} 要刪掉舊的課堂金鑰 cookie"
+    assert OLD_KEY not in response.text
+
+
+def test_the_old_classroom_key_cookie_is_not_a_login(site, fake) -> None:
+    old = {"Cookie": f"{OLD_COOKIE}={OLD_KEY}"}
+
+    assert site.get("/api/me", headers=old).json() == {"role": None}
+    assert notice_of(site.get("/brief", headers=old)) == "login_required"
+    assert site.get("/api/student", headers=old).status_code == 401
+    assert LOGIN_LINK in site.get("/", headers=old).text
+
+
+def test_someone_who_signed_in_before_with_the_old_cookie_is_asked_to_sign_in_again(site) -> None:
+    old = {"Cookie": f"{OLD_COOKIE}={OLD_KEY}; {MARKER_COOKIE}=1"}
+
+    page = site.get("/", headers=old)
+
+    assert EXPIRED in page.text and LOGIN_LINK in page.text
+    assert cleared(page, OLD_COOKIE)
+
+
+def test_a_student_signed_in_with_the_new_cookie_keeps_working_while_the_old_one_is_deleted(site) -> None:
+    sign_in_student(site)
+    both = {"Cookie": f"{KEY_COOKIE}={site.cookies[KEY_COOKIE]}; {OLD_COOKIE}={OLD_KEY}"}
+    site.cookies.clear()
+
+    response = site.get("/api/student", headers=both)
+
+    assert response.status_code == 200 and cleared(response, OLD_COOKIE)
+    assert not cleared(response, KEY_COOKIE)

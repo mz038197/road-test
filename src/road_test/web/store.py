@@ -21,7 +21,7 @@ DATABASE = "road_test_v2.db"
 
 @dataclass(frozen=True)
 class Member:
-    """用課堂金鑰交件的人：哪個班級、哪個組別、哪個學生（road-test ADR 0001）。"""
+    """交件的學生：哪個班級、哪個組別、哪個學生（road-test ADR 0001）。"""
     class_id: int
     group_id: int
     student_id: int
@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS class_members (  -- 組員：一個學生在一個班
     class_id     INTEGER NOT NULL,
     student_id   INTEGER NOT NULL,         -- router 的 student_id
     group_id     INTEGER NOT NULL REFERENCES class_groups (id),
-    display_name TEXT NOT NULL,            -- router 給的顯示名稱，每次驗金鑰時更新
+    display_name TEXT NOT NULL,            -- router 給的顯示名稱，每次 Student Check 時更新
     joined_at    TEXT NOT NULL,
     PRIMARY KEY (class_id, student_id)
 );

@@ -4,9 +4,9 @@ import re
 import pytest
 
 from road_test.web.oauth import TeacherGrant
-from road_test.web.router import FakeRouter
+from road_test.web.router import FakeRouter, seat_of
 
-from conftest import CLASSROOM_KEY, DOWN_KEY, as_student, router_answers, teacher_contract
+from conftest import STUDENT, DOWN_STUDENT, ENDED_STUDENT, as_student, router_answers, teacher_contract
 
 PAGES = ["/", "/brief", "/submit.html", "/result.html", "/admin"]
 
@@ -14,7 +14,7 @@ PAGES = ["/", "/brief", "/submit.html", "/result.html", "/admin"]
 @pytest.fixture
 def site(open_site, data_dir):
     (data_dir / "videos").mkdir()
-    return open_site(router=FakeRouter(router_answers(), down={DOWN_KEY}, login_as=CLASSROOM_KEY,
+    return open_site(router=FakeRouter(router_answers(), down={seat_of(DOWN_STUDENT)}, login_as=STUDENT,
                                        teacher_login_as=TeacherGrant(42, "陳老師"),
                                        teachers={42: teacher_contract("accepted")}))
 
@@ -27,9 +27,9 @@ def sign_in_teacher(site) -> None:
     assert site.get("/admin").url.path == "/admin"
 
 
-def teacher_with_classroom_key(site, key: str) -> dict:
-    """老師 cookie 加上一把課堂金鑰：老師用學生身分示範時的瀏覽器。"""
-    return {"Cookie": f"road_test_teacher={site.cookies['road_test_teacher']}; road_test_classroom={key}"}
+def teacher_with_student(site, student) -> dict:
+    """老師 cookie 加上一張學生 cookie：老師用學生身分示範時的瀏覽器。"""
+    return {"Cookie": f"road_test_teacher={site.cookies['road_test_teacher']}; {as_student(student)['Cookie']}"}
 
 
 def test_signed_out_the_header_has_no_identity(site) -> None:
@@ -66,17 +66,17 @@ def test_a_teacher_demonstrating_as_a_student_is_still_shown_as_the_teacher(site
     assert site.get("/api/me").json()["role"] == "teacher"
 
 
-def test_who_is_signed_in_is_never_cached_and_never_contains_the_key(site) -> None:
+def test_who_is_signed_in_is_never_cached_and_never_contains_the_cookie(site) -> None:
     sign_in_student(site)
 
     response = site.get("/api/me")
 
     assert response.headers["cache-control"] == "no-store"
-    assert CLASSROOM_KEY not in response.text
+    assert site.cookies["road_test_student"] not in response.text
 
 
 def test_when_the_router_is_down_the_header_says_so_and_the_cookie_stays(site) -> None:
-    response = site.get("/api/me", headers=as_student(DOWN_KEY))
+    response = site.get("/api/me", headers=as_student(DOWN_STUDENT))
 
     assert response.status_code == 200
     assert response.json() == {"role": None, "message": "驗證服務暫時無法使用，請稍後再試"}
@@ -130,13 +130,13 @@ def test_a_teacher_on_the_hand_in_page_is_told_only_students_hand_in(site) -> No
     assert "只有學生" in response.json()["detail"]
 
 
-def test_a_teacher_whose_demo_login_expired_is_told_the_same_and_the_dead_key_is_cleared(site) -> None:
+def test_a_teacher_whose_demo_login_expired_is_told_the_same_and_the_dead_login_is_cleared(site) -> None:
     sign_in_teacher(site)
 
-    response = site.get("/api/student", headers=teacher_with_classroom_key(site, "vcr_cls_expired"))
+    response = site.get("/api/student", headers=teacher_with_student(site, ENDED_STUDENT))
 
     assert response.status_code == 403 and response.headers["X-Students-Only"] == "1"
-    assert "road_test_classroom" in response.headers["set-cookie"]
+    assert "road_test_student" in response.headers["set-cookie"]
 
 
 def test_a_teacher_demonstrating_as_a_student_can_still_use_the_hand_in_page(site) -> None:
@@ -149,7 +149,7 @@ def test_a_teacher_demonstrating_as_a_student_can_still_use_the_hand_in_page(sit
 def test_when_the_router_is_down_a_teacher_with_a_demo_login_sees_the_outage(site) -> None:
     sign_in_teacher(site)
 
-    response = site.get("/api/student", headers=teacher_with_classroom_key(site, DOWN_KEY))
+    response = site.get("/api/student", headers=teacher_with_student(site, DOWN_STUDENT))
 
     assert response.status_code == 503 and "X-Students-Only" not in response.headers
 

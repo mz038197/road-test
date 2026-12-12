@@ -7,70 +7,95 @@ from fastapi.testclient import TestClient
 
 from road_test.web import main
 from road_test.web.app import RoadTest, create_app
-from road_test.web.key_check import Refusal
-from road_test.web.router import DEV_STUDENT_KEY, DEV_TEACHER, FakeRouter, router_from_env
+from road_test.web.router import DEV_STUDENT, DEV_TEACHER, FakeRouter, router_from_env, seat_of
+from road_test.web.student_check import Refusal
 
-from conftest import FRAME_COUNT, FakeDetector, as_student, contract
+from conftest import (ENDED_STUDENT, FRAME_COUNT, STUDENT, TEACHER_COOKIE_SECRET, FakeDetector, accepted, as_student,
+                      contract)
 
-KEY = "vcr_sk_" + "a1b2c3d4" * 6
 ON_FLY = {"FLY_APP_NAME": "road-test"}
 
 
 def site(data_dir, router) -> TestClient:
     app = create_app(data_dir, load_detector=FakeDetector, workers=0, router=router,
+                     cookie_secret=TEACHER_COOKIE_SECRET,
                      road_tests={"mock": RoadTest("mock", "Mini", FRAME_COUNT),
                                  "final": RoadTest("final", "Mini", FRAME_COUNT)})
-    return TestClient(app)
+    return TestClient(app, base_url="https://testserver")
 
 
 def test_a_student_gets_in_through_the_router_passed_to_create_app(data_dir) -> None:
-    with site(data_dir, FakeRouter({KEY: contract("classroom-accepted")})) as client:
-        response = client.get("/api/student", headers=as_student(KEY))
+    with site(data_dir, FakeRouter({seat_of(STUDENT): accepted(STUDENT)})) as client:
+        response = client.get("/api/student", headers=as_student(STUDENT))
 
     assert response.status_code == 200, response.text
     assert (response.json()["class_id"], response.json()["student_id"]) == (56, 1234)
 
 
-def test_a_key_the_router_does_not_know_is_refused(data_dir) -> None:
+def test_a_student_the_router_does_not_know_is_refused(data_dir) -> None:
     with site(data_dir, FakeRouter({})) as client:
-        response = client.get("/api/student", headers=as_student(KEY))
+        response = client.get("/api/student", headers=as_student(STUDENT))
 
     assert (response.status_code, response.json()["detail"]) == (401, "這堂課已經結束，或登入已失效，請重新登入")
 
 
 def test_when_the_router_is_down_the_site_says_the_check_is_unavailable(data_dir) -> None:
-    with site(data_dir, FakeRouter({}, down={KEY})) as client:
-        response = client.get("/api/student", headers=as_student(KEY))
+    with site(data_dir, FakeRouter({}, down={seat_of(STUDENT)})) as client:
+        response = client.get("/api/student", headers=as_student(STUDENT))
 
     assert (response.status_code, response.json()["detail"]) == (503, "驗證服務暫時無法使用，請稍後再試")
 
 
-def test_the_real_router_is_the_default_and_answers_through_key_check() -> None:
+def test_the_real_router_is_the_default_and_answers_through_student_check() -> None:
     asked = []
 
     def http(request: httpx.Request) -> httpx.Response:
         asked.append(request)
-        return httpx.Response(200, json=contract("classroom-accepted"))
+        return httpx.Response(200, json=contract("accepted"))
 
     router = router_from_env({"VCR_URL": "https://staging.test", "VCR_SERVICE_CREDENTIAL": "secret"},
                              transport=httpx.MockTransport(http))
-    who = router.check_key(KEY)
+    who = router.check_student(1234, 789)
 
     assert (who.student_id, who.display_name) == (1234, "07王小明")
-    assert str(asked[0].url) == "https://staging.test/internal/key-check"
-    assert json.loads(asked[0].content) == {"api_key": KEY}
-    router.check_key(KEY)
-    assert len(asked) == 1, "沿用 Key Check 的 60 秒快取"
+    assert str(asked[0].url) == "https://staging.test/internal/student-check"
+    assert asked[0].headers["Authorization"] == "Bearer secret"
+    assert json.loads(asked[0].content) == {"student_id": 1234, "class_session_id": 789}
+    router.check_student(1234, 789)
+    assert len(asked) == 1, "通過的結果留 60 秒"
 
 
-def test_local_development_can_use_the_fake_router_with_a_student_and_a_teacher() -> None:
+def test_the_real_router_never_calls_key_check() -> None:
+    asked = []
+
+    def http(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(200, json=contract("accepted"))
+
+    router = router_from_env({}, transport=httpx.MockTransport(http))
+    router.check_student(1234, 789)
+
+    assert "/internal/key-check" not in asked and not hasattr(router, "check_key")
+
+
+def test_local_development_can_use_the_fake_router_with_a_student_and_a_teacher(data_dir) -> None:
     router = router_from_env({"ROAD_TEST_ROUTER": "fake"})
 
-    student, classes = router.check_key(DEV_STUDENT_KEY), router.teacher_classes(DEV_TEACHER.user_id)
+    student, classes = router.check_student(*seat_of(DEV_STUDENT)), router.teacher_classes(DEV_TEACHER.user_id)
 
-    assert (student.student_id, student.class_id) == (1234, 56)
+    assert (student.student_id, student.class_id, student.display_name) == (1234, 56, "本機學生")
     assert [c.id for c in classes.classes] == [56]
-    assert isinstance(router.check_key(KEY), Refusal), "假的 router 不認得的金鑰一樣被拒"
+    assert isinstance(router.check_student(*seat_of(ENDED_STUDENT)), Refusal), "假的 router 不認得的學生一樣被拒"
+
+
+def test_local_development_signs_a_student_in_with_openid_student(data_dir) -> None:
+    """本機的假 router 也走學生登入：拿到學生 cookie，Student Check 通過，頁面上是 router 給的名字。"""
+    with site(data_dir, router_from_env({"ROAD_TEST_ROUTER": "fake"})) as client:
+        assert client.get("/auth/student/login").url.path == "/brief"
+        me = client.get("/api/me").json()
+
+    assert "road_test_student" in client.cookies
+    assert me == {"role": "student", "display_name": "本機學生", "group_name": None}
 
 
 @pytest.mark.parametrize("value", ["fake", " FAKE "])
@@ -97,7 +122,7 @@ def test_production_uses_the_real_router() -> None:
 
     router = router_from_env({**ON_FLY, "ROAD_TEST_ROUTER": "real"}, transport=httpx.MockTransport(http))
 
-    assert router.check_key(KEY) == Refusal("invalid", "無效的 API 金鑰")
+    assert router.check_student(1234, 789) == Refusal("expired", "API 金鑰已過期，請至 Portal 重新取得邀請碼")
 
 
 def test_an_unknown_router_setting_stops_with_a_message() -> None:

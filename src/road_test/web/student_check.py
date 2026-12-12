@@ -91,11 +91,6 @@ class StudentCheck:
         self._kept: dict[tuple[int, int], tuple[float, Identity]] = {}  # (學生, 課堂) → (到期時間, 身分)
         self._lock = threading.Lock()
 
-    @classmethod
-    def from_env(cls, env: Mapping[str, str], **options) -> "StudentCheck":
-        url = (env.get("VCR_URL") or "").strip() or DEFAULT_URL
-        return cls(url, (env.get("VCR_SERVICE_CREDENTIAL") or "").strip(), **options)
-
     def check(self, student_id: int, class_session_id: int) -> Identity | Refusal:
         seat = (student_id, class_session_id)
         now = self._clock()

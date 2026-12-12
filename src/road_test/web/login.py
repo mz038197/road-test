@@ -1,11 +1,12 @@
-"""學生從首頁、老師從 /admin 登入（road-test ADR 0003）：/auth 底下的路徑和四張 cookie。
+"""學生從首頁、老師從 /admin 登入（road-test ADR 0003、0004）：/auth 底下的路徑和四張 cookie。
 
   road_test_login      登入途中的 state 和 PKCE verifier：簽章、10 分鐘、只限 /auth
-  road_test_classroom  課堂金鑰原樣放這裡：HttpOnly、Secure、SameSite=Lax，有效到 expires_in
-  road_test_signed_in  標記「這個瀏覽器登入過」，值只有 1：比金鑰多活一天，金鑰過期後才分得出課堂結束和第一次來
+  road_test_student    網站自己簽章的學生身分（student_id、class_id、class_session_id、到期）：HttpOnly、Secure、
+                       SameSite=Lax，到期是 Student ID Token 的 exp（這堂課結束）。不存金鑰，也不存顯示名稱
+  road_test_signed_in  標記「這個瀏覽器登入過」，值只有 1：比學生 cookie 多活一天，過期後才分得出課堂結束和第一次來
   road_test_teacher    網站自己簽章的老師身分（user id、顯示名稱、到期）：同樣的旗標，12 小時
 
-課堂金鑰不出現在網址、記錄或 JavaScript 讀得到的地方。
+舊的 road_test_classroom（ADR 0003 的課堂金鑰）一看到就刪掉，當成沒登入，見 app.py。
 """
 import base64
 import hashlib
@@ -20,18 +21,19 @@ from typing import Callable
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
-from road_test.web.key_check import UNAVAILABLE_REASON, Identity, Refusal
-from road_test.web.oauth import ClassroomGrant, LoginFailure, TeacherGrant
+from road_test.web.oauth import LoginFailure, StudentGrant, TeacherGrant
 from road_test.web.router import Router
+from road_test.web.student_check import UNAVAILABLE_REASON, Identity, Refusal
 
-CLASSROOM_COOKIE = "road_test_classroom"
+OLD_CLASSROOM_COOKIE = "road_test_classroom"  # ADR 0003 的課堂金鑰 cookie，只剩刪掉它
+STUDENT_COOKIE = "road_test_student"
 LOGIN_COOKIE = "road_test_login"
 LOGIN_SECONDS = 600
 MARKER_COOKIE = "road_test_signed_in"
-MARKER_EXTRA_SECONDS = 24 * 3600  # 標記比課堂金鑰多活多久：超過就當第一次來，看到「請先登入」
+MARKER_EXTRA_SECONDS = 24 * 3600  # 標記比學生 cookie 多活多久：超過就當第一次來，看到「請先登入」
 TEACHER_COOKIE = "road_test_teacher"
 TEACHER_SECONDS = 12 * 3600
-# 唯一一把 cookie 簽章密語，老師 cookie 和登入途中的 cookie 各導出自己的簽章密鑰。名稱沿用舊的，改名要動 Fly secret
+# 唯一一把 cookie 簽章密語，老師、學生和登入途中的 cookie 各導出自己的簽章密鑰。名稱沿用舊的，改名要動 Fly secret
 COOKIE_SECRET_ENV = "ROAD_TEST_TEACHER_COOKIE_SECRET"
 ADMIN_PATH = "/admin"
 NOTICE_HEADER = "X-Login-Notice"  # 學生 API 回 401 時帶首頁提示條的代碼，前端照著導回首頁
@@ -79,9 +81,13 @@ def go_home(notice: str) -> RedirectResponse:
     return RedirectResponse(f"/?notice={notice}", status_code=303)
 
 
-def clear_classroom_cookie(response: Response) -> None:
-    """只清金鑰、留著標記：同一頁接下來的請求才說得出「課堂結束」。標記由首頁說過一次後清掉。"""
-    response.delete_cookie(CLASSROOM_COOKIE, path="/", **_COOKIE_FLAGS)
+def clear_student_cookie(response: Response) -> None:
+    """只清學生 cookie、留著標記：同一頁接下來的請求才說得出「課堂結束」。標記由首頁說過一次後清掉。"""
+    response.delete_cookie(STUDENT_COOKIE, path="/", **_COOKIE_FLAGS)
+
+
+def clear_old_cookie(response: Response) -> None:
+    response.delete_cookie(OLD_CLASSROOM_COOKIE, path="/", **_COOKIE_FLAGS)
 
 
 def clear_marker(response: Response) -> None:
@@ -93,22 +99,16 @@ def has_marker(request: Request) -> bool:
 
 
 def signed_out_notice(request: Request) -> str:
-    """沒有金鑰的人該看到哪個提示：登入過的是課堂結束，第一次來的是請先登入。"""
+    """沒有學生 cookie 的人該看到哪個提示：登入過的是課堂結束，第一次來的是請先登入。"""
     return "expired" if has_marker(request) else "login_required"
 
 
-def classroom_identity(request: Request, router: Router) -> Identity | Refusal | None:
-    """cookie 裡的課堂金鑰是誰：沒登入是 None，Key Check 不收或連不上是 Refusal。"""
-    key = request.cookies.get(CLASSROOM_COOKIE)
-    return router.check_key(key) if key else None
-
-
-def refused_key(who: Refusal) -> HTTPException:
-    """API 怎麼回被拒的金鑰：router 連不上回 503、不清 cookie；其他回 401 並清掉金鑰。"""
+def refused_student(who: Refusal) -> HTTPException:
+    """API 怎麼回被拒的學生：router 連不上回 503、不清 cookie；其他回 401 並清掉學生 cookie。"""
     if who.is_outage:
         return HTTPException(503, who.message)
     cleared = Response()
-    clear_classroom_cookie(cleared)
+    clear_student_cookie(cleared)
     return HTTPException(401, NOTICES["expired"],
                          headers={NOTICE_HEADER: "expired", "Set-Cookie": cleared.headers["set-cookie"]})
 
@@ -119,17 +119,48 @@ def require_student(request: Request, who: Identity | Refusal | None) -> Identit
         notice = signed_out_notice(request)
         raise HTTPException(401, NOTICES[notice], headers={NOTICE_HEADER: notice})
     if isinstance(who, Refusal):
-        raise refused_key(who)
+        raise refused_student(who)
     return who
 
 
 def back_home(request: Request, who: Refusal | None) -> Response:
-    """頁面擋下沒登入或金鑰被拒的人（router 故障不走這裡）：回首頁說明原因，被拒的金鑰順便清掉。"""
+    """頁面擋下沒登入或被拒的學生（router 故障不走這裡）：回首頁說明原因，被拒的學生 cookie 順便清掉。"""
     if who is None:
         return go_home(signed_out_notice(request))
     response = go_home("expired")
-    clear_classroom_cookie(response)
+    clear_student_cookie(response)
     return response
+
+
+@dataclass(frozen=True)
+class StudentSession:
+    """學生 cookie 說的人：router 的學生 id、班級、課堂。還有沒有效，每次問 Student Check。"""
+    student_id: int
+    class_id: int
+    class_session_id: int
+
+
+class StudentCookie:
+    """網站自己簽章的學生 cookie（ADR 0004）：到期是 ID token 的 exp。簽章密鑰和老師 cookie 的不同，兩種不能互換。"""
+
+    def __init__(self, secret: bytes, clock: Callable[[], float]):
+        self._key = _signing_key(secret, b"road-test-student-cookie")
+        self._clock = clock
+
+    def issue(self, grant: StudentGrant) -> str:
+        return _seal(self._key, {"student_id": grant.student_id, "class_id": grant.class_id,
+                                 "class_session_id": grant.class_session_id, "expires": grant.expires})
+
+    def read(self, request: Request) -> StudentSession | None:
+        payload = _open(self._key, request.cookies.get(STUDENT_COOKIE, ""))
+        if payload is None or "expires" not in payload or self._clock() >= payload["expires"]:
+            return None
+        return StudentSession(payload["student_id"], payload["class_id"], payload["class_session_id"])
+
+    def identify(self, request: Request, router: Router) -> Identity | Refusal | None:
+        """cookie 裡的學生現在是誰：沒登入是 None，Student Check 不收或連不上是 Refusal。"""
+        session = self.read(request)
+        return router.check_student(session.student_id, session.class_session_id) if session else None
 
 
 @dataclass(frozen=True)
@@ -171,7 +202,8 @@ def _back_office_page(target: str) -> str:
     return target if target == ADMIN_PATH or (target.startswith(f"{ADMIN_PATH}?") and target.isprintable()) else ADMIN_PATH
 
 
-def login_routes(router: Router, clock: Callable[[], float], secret: bytes, teacher_cookie: TeacherCookie) -> APIRouter:
+def login_routes(router: Router, clock: Callable[[], float], secret: bytes, teacher_cookie: TeacherCookie,
+                 student_cookie: StudentCookie) -> APIRouter:
     routes = APIRouter()
     login_key = _signing_key(secret, b"road-test-login-cookie")
 
@@ -193,7 +225,7 @@ def login_routes(router: Router, clock: Callable[[], float], secret: bytes, teac
     def teacher_login(next: str = ADMIN_PATH):
         return start(LoginKind.TEACHER, router.teacher_login_url, next=_back_office_page(next))
 
-    def finish(request: Request, state: str, code: str, error: str) -> tuple[Response, ClassroomGrant | TeacherGrant | None]:
+    def finish(request: Request, state: str, code: str, error: str) -> tuple[Response, StudentGrant | TeacherGrant | None]:
         pending = _open(login_key, request.cookies.get(LOGIN_COOKIE, ""))
         if (pending is None or pending.get("kind") not in tuple(LoginKind) or clock() > pending["expires"]
                 or not hmac.compare_digest(state.encode(), pending["state"].encode())):
@@ -212,9 +244,11 @@ def login_routes(router: Router, clock: Callable[[], float], secret: bytes, teac
     def callback(request: Request, state: str = "", code: str = "", error: str = ""):
         response, grant = finish(request, state, code, error)
         response.delete_cookie(LOGIN_COOKIE, path="/auth", **_COOKIE_FLAGS)  # state 只能用一次
-        if isinstance(grant, ClassroomGrant):
-            response.set_cookie(CLASSROOM_COOKIE, grant.key, max_age=grant.expires_in, path="/", **_COOKIE_FLAGS)
-            response.set_cookie(MARKER_COOKIE, "1", max_age=grant.expires_in + MARKER_EXTRA_SECONDS, path="/",
+        if isinstance(grant, StudentGrant):
+            lifetime = max(grant.expires - int(clock()), 0)  # 到 ID token 的 exp，也就是這堂課結束
+            response.set_cookie(STUDENT_COOKIE, student_cookie.issue(grant), max_age=lifetime, path="/",
+                                **_COOKIE_FLAGS)
+            response.set_cookie(MARKER_COOKIE, "1", max_age=lifetime + MARKER_EXTRA_SECONDS, path="/",
                                 **_COOKIE_FLAGS)
         elif isinstance(grant, TeacherGrant):
             response.set_cookie(TEACHER_COOKIE, teacher_cookie.issue(grant), max_age=TEACHER_SECONDS, path="/",
@@ -225,7 +259,7 @@ def login_routes(router: Router, clock: Callable[[], float], secret: bytes, teac
     @routes.post("/auth/logout")
     def logout():
         response = RedirectResponse("/", status_code=303)
-        clear_classroom_cookie(response)
+        clear_student_cookie(response)
         clear_marker(response)
         response.delete_cookie(TEACHER_COOKIE, path="/", **_COOKIE_FLAGS)
         return response
