@@ -9,7 +9,7 @@ from road_test.web.app import RoadTest, create_app
 from road_test.web.oauth import TeacherGrant
 from road_test.web.router import FakeRouter
 
-from conftest import (ALL_CLASSES, CLASSROOM_KEY, FRAME_COUNT, OTHER_CLASS_KEY, TEACHER_KEY, FakeDetector, as_student,
+from conftest import (ALL_CLASSES, STUDENT, FRAME_COUNT, OTHER_CLASS_STUDENT, TEACHER_KEY, FakeDetector, as_student,
                       bearer, model, router_answers, run_queue, teacher_contract)
 
 TWELVE_HOURS = 12 * 3600
@@ -37,7 +37,7 @@ def fake(data_dir) -> FakeRouter:
     (data_dir / "videos" / "0016E5.mp4").write_bytes(b"training video")
     (data_dir / "videos" / "Mini.mp4").write_bytes(b"mini video")
     accepted = teacher_contract("accepted")
-    return FakeRouter(router_answers(), login_as=CLASSROOM_KEY, teacher_login_as=TEACHER, teachers={
+    return FakeRouter(router_answers(), login_as=STUDENT, teacher_login_as=TEACHER, teachers={
         42: accepted, 1: {**accepted, "user_id": 1, "is_admin": True, "classes": ALL_CLASSES}})
 
 
@@ -268,9 +268,9 @@ def hand_in_as_student(data_dir, fake, clock, site) -> int:
     """56 班的學生選組、交一件。"""
     gid = site.post("/api/teacher/classes/56/groups", json={"name": "第 1 組"}).json()["id"]
     with open_site(data_dir, fake, clock) as student:
-        headers = as_student(CLASSROOM_KEY)
-        assert student.post("/api/student/group", json={"group_id": gid}, headers=headers).status_code == 201
-        sid = student.post("/api/submissions", data={"kind": "mock"}, headers=headers,
+        sign_in_student(student)
+        assert student.post("/api/student/group", json={"group_id": gid}).status_code == 201
+        sid = student.post("/api/submissions", data={"kind": "mock"},
                            files={"model": ("best.onnx", model(), "application/octet-stream")}).json()["id"]
         run_queue(student)
     return sid
@@ -293,9 +293,9 @@ def test_only_a_teacher_is_offered_the_back_office_from_a_result(data_dir, fake,
 
     assert site.get(f"/api/submissions/{sid}").json()["can_manage"] is True
     with open_site(data_dir, fake, clock) as student:
-        assert student.get(f"/api/submissions/{sid}",
-                           headers=as_student(CLASSROOM_KEY)).json()["can_manage"] is False
-        response = student.get("/result.html", headers=as_student(CLASSROOM_KEY))
+        sign_in_student(student)
+        assert student.get(f"/api/submissions/{sid}").json()["can_manage"] is False
+        response = student.get("/result.html")
         assert response.status_code == 200
         page = response.text
     assert "管理頁" not in page and "teacher.html" not in page and "/admin" not in page, "學生看不到後台的入口"
@@ -305,7 +305,7 @@ def test_a_teacher_demonstrating_as_a_student_sees_their_own_group_in_a_class_th
         data_dir, fake, clock, site) -> None:
     sign_in(site)
     gid = site.post("/api/teacher/classes/57/groups", json={"name": "第 1 組"}).json()["id"]
-    fake.login_as = OTHER_CLASS_KEY
+    fake.login_as = OTHER_CLASS_STUDENT
     sign_in_student(site)
     assert site.post("/api/student/group", json={"group_id": gid}).status_code == 201
     sid = site.post("/api/submissions", data={"kind": "mock"},
@@ -394,7 +394,7 @@ def test_the_old_authorization_header_no_longer_opens_the_back_office(site, meth
     assert response.status_code == 401
 
 
-def test_a_personal_key_no_longer_opens_a_result(data_dir, fake, clock, site) -> None:
+def test_the_old_authorization_header_no_longer_opens_a_result(data_dir, fake, clock, site) -> None:
     sign_in(site)
     sid = hand_in_as_student(data_dir, fake, clock, site)
     site.cookies.clear()

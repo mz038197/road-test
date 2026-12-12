@@ -10,7 +10,7 @@ from typing import Callable
 
 import httpx
 
-from road_test.web.key_check import KEEP_SECONDS, TIMEOUT_SECONDS, UNAVAILABLE, ClassRef, Refusal
+from road_test.web.student_check import KEEP_SECONDS, TIMEOUT_SECONDS, UNAVAILABLE, ClassRef, Refusal, post_within
 
 log = logging.getLogger(__name__)  # road_test 底下的 ERROR 會送到 vans-signals（signals.py）
 
@@ -45,29 +45,10 @@ class TeacherClasses:
                 self._kept[user_id] = (now + KEEP_SECONDS, answer)
         return answer
 
-    def _post(self, user_id: int) -> httpx.Response:
-        """整次 POST 最多等 deadline 秒（httpx 的 timeout 只管單一階段），做法跟 KeyCheck 一樣。"""
-        outcome: list = []
-
-        def send() -> None:
-            try:
-                outcome.append(self._http.post(self._url, json={"user_id": user_id},
-                                               headers={"Authorization": f"Bearer {self._credential}"}))
-            except BaseException as e:  # 交回呼叫的執行緒處理
-                outcome.append(e)
-
-        worker = threading.Thread(target=send, name="teacher-classes", daemon=True)
-        worker.start()
-        worker.join(self._deadline)
-        if not outcome:
-            raise httpx.TimeoutException(f"teacher-classes 超過 {self._deadline:g} 秒")
-        if isinstance(outcome[0], BaseException):
-            raise outcome[0]
-        return outcome[0]
-
     def _ask(self, user_id: int) -> ManagedClasses | Refusal:
         try:
-            response = self._post(user_id)
+            response = post_within(self._http, self._url, {"user_id": user_id}, self._credential,
+                                   self._deadline, "teacher-classes")
         except httpx.HTTPError as e:
             log.error("teacher-classes 失敗（%s）：%s", self._url, type(e).__name__)
             return UNAVAILABLE

@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "key_check_rate_limited",
+    "message": "This Partner Service has made too many Key Check calls this minute."
+  }
+}

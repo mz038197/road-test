@@ -7,7 +7,7 @@ import pytest
 
 from road_test.web.router import FakeRouter
 
-from conftest import CLASSROOM_KEY, router_answers
+from conftest import STUDENT as A_STUDENT, router_answers
 
 STUDENT = Path(__file__).parents[1] / "student"
 VIDEO = bytes(range(256)) * 40  # 假的訓練影片，10240 bytes
@@ -16,7 +16,7 @@ VIDEO = bytes(range(256)) * 40  # 假的訓練影片，10240 bytes
 @pytest.fixture
 def client(open_site):
     """登入好的學生：這個檔案看的都是登入之後的委託頁。"""
-    signed_in = open_site(router=FakeRouter(router_answers(), login_as=CLASSROOM_KEY))
+    signed_in = open_site(router=FakeRouter(router_answers(), login_as=A_STUDENT))
     assert signed_in.get("/auth/student/login").url.path == "/brief"
     return signed_in
 
