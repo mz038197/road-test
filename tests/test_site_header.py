@@ -4,7 +4,7 @@ import re
 import pytest
 
 from road_test.web.oauth import TeacherGrant
-from road_test.web.router import FakeRouter, seat_of
+from road_test.web.router import FakeRouter, student_session_key
 
 from conftest import STUDENT, DOWN_STUDENT, ENDED_STUDENT, as_student, router_answers, teacher_contract
 
@@ -14,7 +14,7 @@ PAGES = ["/", "/brief", "/submit.html", "/result.html", "/admin"]
 @pytest.fixture
 def site(open_site, data_dir):
     (data_dir / "videos").mkdir()
-    return open_site(router=FakeRouter(router_answers(), down={seat_of(DOWN_STUDENT)}, login_as=STUDENT,
+    return open_site(router=FakeRouter(router_answers(), down={student_session_key(DOWN_STUDENT)}, login_as=STUDENT,
                                        teacher_login_as=TeacherGrant(42, "陳老師"),
                                        teachers={42: teacher_contract("accepted")}))
 

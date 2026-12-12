@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from road_test.detector import ModelRejected
 from road_test.web.app import RoadTest, create_app
 from road_test.web.oauth import OAuthClient, TeacherGrant
-from road_test.web.router import FakeRouter, RealRouter, seat_of
+from road_test.web.router import FakeRouter, RealRouter, student_session_key
 from road_test.web.student_check import Identity, StudentCheck
 from road_test.web.teacher_classes import TeacherClasses
 
@@ -83,8 +83,8 @@ def accepted(student: Identity) -> dict:
 
 
 def router_answers() -> dict[tuple[int, int], dict]:
-    answers = {seat_of(s): accepted(s) for s in (STUDENT, CLASSMATE, THIRD_STUDENT, OTHER_CLASS_STUDENT)}
-    answers[seat_of(ENDED_STUDENT)] = contract("refused")
+    answers = {student_session_key(s): accepted(s) for s in (STUDENT, CLASSMATE, THIRD_STUDENT, OTHER_CLASS_STUDENT)}
+    answers[student_session_key(ENDED_STUDENT)] = contract("refused")
     return answers
 
 
@@ -113,10 +113,10 @@ def fake_router(answers: dict | None = None, student_check_clock=None) -> RealRo
             answer = TEACHERS.get(body["user_id"])
             return httpx.Response(200, json=answer or teacher_contract("refused"))
         assert request.url.path == "/internal/student-check", request.url
-        seat = (body["student_id"], body["class_session_id"])
-        if seat == seat_of(DOWN_STUDENT):
+        key = (body["student_id"], body["class_session_id"])
+        if key == student_session_key(DOWN_STUDENT):
             return httpx.Response(503)
-        return httpx.Response(200, json=answers.get(seat, {**contract("refused"), "reason": "invalid",
+        return httpx.Response(200, json=answers.get(key, {**contract("refused"), "reason": "invalid",
                                                            "message": "無效的 API 金鑰"}))
 
     transport = httpx.MockTransport(http)

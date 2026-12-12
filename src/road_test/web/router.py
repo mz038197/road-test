@@ -37,8 +37,8 @@ def student_answer(student: Identity) -> dict:
             "class_session_id": student.class_session_id, "display_name": student.display_name}
 
 
-def seat_of(student: Identity) -> tuple[int, int]:
-    """Student Check 問的是哪個學生在哪一堂課。"""
+def student_session_key(student: Identity) -> tuple[int, int]:
+    """Student Check 的索引：哪個學生在哪一堂課，(student_id, class_session_id)。FakeRouter 的 answers 和 down 用它。"""
     return student.student_id, student.class_session_id
 
 
@@ -121,10 +121,10 @@ class FakeRouter:
         self._codes: dict[str, str] = {}  # 授權碼 → code_challenge
 
     def check_student(self, student_id: int, class_session_id: int) -> Identity | Refusal:
-        seat = (student_id, class_session_id)
-        if seat in self._down:
+        key = (student_id, class_session_id)
+        if key in self._down:
             return UNAVAILABLE
-        return read_answer(self._answers.get(seat, NOT_A_STUDENT))
+        return read_answer(self._answers.get(key, NOT_A_STUDENT))
 
     def student_login_url(self, state: str, code_challenge: str) -> str:
         code = secrets.token_urlsafe(16)
@@ -174,4 +174,4 @@ def router_from_env(env: Mapping[str, str], *, teacher_classes_clock: Callable[[
         raise SystemExit(f"環境變數 ROAD_TEST_ROUTER 要是 real 或 fake，現在是「{choice}」。")
     if env.get("FLY_APP_NAME"):
         raise SystemExit("環境變數 ROAD_TEST_ROUTER=fake 不能用在正式環境，網站拒絕啟動。")
-    return FakeRouter({seat_of(DEV_STUDENT): student_answer(DEV_STUDENT)})
+    return FakeRouter({student_session_key(DEV_STUDENT): student_answer(DEV_STUDENT)})

@@ -27,7 +27,7 @@ from road_test import paths
 from road_test.detector import CLASSES, Detector, ModelRejected
 from road_test.web.login import (ADMIN_PATH, ATTEMPT_NOTICES, NOTICE_HEADER, NOTICES, OLD_CLASSROOM_COOKIE,
                                  StudentCookie, TeacherCookie, TeacherSession, back_home, clear_marker,
-                                 clear_old_cookie, clear_student_cookie, has_marker, login_routes, require_student)
+                                 clear_old_classroom_cookie, clear_student_cookie, has_marker, login_routes, require_student)
 from road_test.web.router import Router
 from road_test.web.router_client import UNAVAILABLE_REASON, Refusal
 from road_test.web.student_check import Identity
@@ -145,7 +145,7 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         # ADR 0004：舊的課堂金鑰 cookie 一看到就刪掉。它不算登入，網站也不拿它去換新的 cookie
         response = await call_next(request)
         if OLD_CLASSROOM_COOKIE in request.cookies:
-            clear_old_cookie(response)
+            clear_old_classroom_cookie(response)
         return response
 
     @app.exception_handler(Exception)
@@ -200,7 +200,10 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
 
     def identify(request: Request) -> Identity | Refusal | None:
         """問 Student Check 學生 cookie 裡的學生還有沒有效；每次通過都讓組員的顯示名稱跟著 router（ADR 0004）。"""
-        who = student_cookie.identify(request, router)
+        session = student_cookie.read(request)
+        if session is None:
+            return None
+        who = router.check_student(session.student_id, session.class_session_id)
         if isinstance(who, Identity) and who.display_name:
             store.update_display_name(who.class_id, who.student_id, who.display_name)
         return who

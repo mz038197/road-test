@@ -12,7 +12,7 @@ from road_test.web import main
 from road_test.web.app import RoadTest, create_app
 from road_test.web.login import _seal
 from road_test.web.oauth import TeacherGrant
-from road_test.web.router import FakeRouter, seat_of
+from road_test.web.router import FakeRouter, student_session_key
 
 from conftest import STUDENT, DOWN_STUDENT, ENDED_STUDENT, FRAME_COUNT, FakeDetector, model, router_answers, run_queue, teacher_contract
 
@@ -32,7 +32,7 @@ def fake(data_dir) -> FakeRouter:
     (data_dir / "videos").mkdir()
     (data_dir / "videos" / "0016E5.mp4").write_bytes(b"training video")
     (data_dir / "videos" / "Mini.mp4").write_bytes(b"mini video")
-    return FakeRouter(router_answers(), down={seat_of(DOWN_STUDENT)}, login_as=STUDENT, expires_in=SITTING,
+    return FakeRouter(router_answers(), down={student_session_key(DOWN_STUDENT)}, login_as=STUDENT, expires_in=SITTING,
                       teacher_login_as=TeacherGrant(42, "陳老師"), teachers={42: teacher_contract("accepted")})
 
 
@@ -316,7 +316,7 @@ def stored_name(site) -> str:
 
 
 def renamed(fake, name: str) -> None:
-    fake._answers[seat_of(STUDENT)] = {**fake._answers[seat_of(STUDENT)], "display_name": name}
+    fake._answers[student_session_key(STUDENT)] = {**fake._answers[student_session_key(STUDENT)], "display_name": name}
 
 
 @pytest.mark.parametrize("path", ["/api/me", "/", "/brief", "/submit.html"])

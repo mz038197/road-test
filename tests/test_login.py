@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from road_test.web.app import RoadTest, create_app
-from road_test.web.router import FakeRouter, seat_of
+from road_test.web.router import FakeRouter, student_session_key
 
 from conftest import (DOWN_STUDENT, ENDED_STUDENT, FRAME_COUNT, STUDENT, TEACHER_KEY, FakeDetector, router_answers,
                       signed_in)
@@ -34,7 +34,7 @@ def clock() -> Clock:
 def fake(data_dir, clock) -> FakeRouter:
     (data_dir / "videos").mkdir()
     (data_dir / "videos" / "0016E5.mp4").write_bytes(b"training video")
-    return FakeRouter(router_answers(), down={seat_of(DOWN_STUDENT)}, login_as=STUDENT, expires_in=SITTING,
+    return FakeRouter(router_answers(), down={student_session_key(DOWN_STUDENT)}, login_as=STUDENT, expires_in=SITTING,
                       clock=clock)
 
 

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from road_test.web import main
 from road_test.web.app import RoadTest, create_app
-from road_test.web.router import DEV_STUDENT, DEV_TEACHER, FakeRouter, router_from_env, seat_of
+from road_test.web.router import DEV_STUDENT, DEV_TEACHER, FakeRouter, router_from_env, student_session_key
 from road_test.web.router_client import Refusal
 
 from conftest import (ENDED_STUDENT, FRAME_COUNT, STUDENT, TEACHER_COOKIE_SECRET, FakeDetector, accepted, as_student,
@@ -25,7 +25,7 @@ def site(data_dir, router) -> TestClient:
 
 
 def test_a_student_gets_in_through_the_router_passed_to_create_app(data_dir) -> None:
-    with site(data_dir, FakeRouter({seat_of(STUDENT): accepted(STUDENT)})) as client:
+    with site(data_dir, FakeRouter({student_session_key(STUDENT): accepted(STUDENT)})) as client:
         response = client.get("/api/student", headers=as_student(STUDENT))
 
     assert response.status_code == 200, response.text
@@ -40,7 +40,7 @@ def test_a_student_the_router_does_not_know_is_refused(data_dir) -> None:
 
 
 def test_when_the_router_is_down_the_site_says_the_check_is_unavailable(data_dir) -> None:
-    with site(data_dir, FakeRouter({}, down={seat_of(STUDENT)})) as client:
+    with site(data_dir, FakeRouter({}, down={student_session_key(STUDENT)})) as client:
         response = client.get("/api/student", headers=as_student(STUDENT))
 
     assert (response.status_code, response.json()["detail"]) == (503, "驗證服務暫時無法使用，請稍後再試")
@@ -81,11 +81,11 @@ def test_the_real_router_never_calls_key_check() -> None:
 def test_local_development_can_use_the_fake_router_with_a_student_and_a_teacher(data_dir) -> None:
     router = router_from_env({"ROAD_TEST_ROUTER": "fake"})
 
-    student, classes = router.check_student(*seat_of(DEV_STUDENT)), router.teacher_classes(DEV_TEACHER.user_id)
+    student, classes = router.check_student(*student_session_key(DEV_STUDENT)), router.teacher_classes(DEV_TEACHER.user_id)
 
     assert (student.student_id, student.class_id, student.display_name) == (1234, 56, "本機學生")
     assert [c.id for c in classes.classes] == [56]
-    assert isinstance(router.check_student(*seat_of(ENDED_STUDENT)), Refusal), "假的 router 不認得的學生一樣被拒"
+    assert isinstance(router.check_student(*student_session_key(ENDED_STUDENT)), Refusal), "假的 router 不認得的學生一樣被拒"
 
 
 def test_local_development_signs_a_student_in_with_openid_student(data_dir) -> None:
