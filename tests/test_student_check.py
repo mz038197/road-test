@@ -67,7 +67,7 @@ def test_an_accepted_student_comes_back_with_the_class_and_the_display_name() ->
 
 @pytest.mark.parametrize("reason, message", [
     ("invalid", "無效的 API 金鑰"),
-    ("disabled", "此學生已被老師停用"),
+    ("disabled", "無效的 API 金鑰"),  # router 對停用的學生回的訊息跟 invalid 一樣
     ("expired", "API 金鑰已過期，請至 Portal 重新取得邀請碼"),
     ("not_started", "課堂尚未開始，請在開始時間後再使用"),
 ])

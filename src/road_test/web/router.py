@@ -25,7 +25,8 @@ DEV_SITTING_SECONDS = 3 * 3600  # 假的 router 的一堂課
 DEV_STUDENT = Identity(student_id=1234, class_id=56, class_session_id=789, display_name="本機學生")
 DEV_TEACHER = TeacherGrant(42, "本機老師")
 _DEV_TEACHERS = {42: {"accepted": True, "user_id": 42, "is_admin": False, "classes": [{"id": 56, "name": "本機班級"}]}}
-# 假的 router 被問到不認得的學生時的回答（訊息跟 router 的一樣）
+# 假的 router 被問到不認得的學生時的回答。跟 router 的一字不差：router 的 Student Check 對 invalid 和 disabled
+# 都回 AuthenticationError 的訊息（router 的 key_check_use_case.py 的 REFUSAL_NOTICES）
 NOT_A_STUDENT = {"accepted": False, "reason": "invalid", "message": "無效的 API 金鑰"}
 
 

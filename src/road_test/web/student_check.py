@@ -137,7 +137,7 @@ class StudentCheck:
 
 
 def read_answer(body: dict) -> Identity | Refusal:
-    """把 router 的 Student Check 回應（docs/contracts/student-check）讀成 Identity 或 Refusal。"""
+    """把 router 的 Student Check 回應（tests/contracts/student-check/，從 router 的 docs/contracts/student-check 複製）讀成 Identity 或 Refusal。"""
     if not body["accepted"]:
         reason, message = body["reason"], body["message"]
         if not isinstance(reason, str) or not isinstance(message, str):
