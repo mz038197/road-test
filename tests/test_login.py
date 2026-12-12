@@ -1,4 +1,6 @@
-"""學生從首頁登入：用假的 router 跑完登入到下載，只看 HTTP、狀態碼、cookie 和導向。"""
+"""學生從首頁登入（`openid student`，ADR 0004）：用假的 router 跑完登入到下載，只看 HTTP、狀態碼、cookie 和導向。"""
+import base64
+import json
 import re
 from urllib.parse import parse_qs, urlsplit
 
@@ -6,9 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from road_test.web.app import RoadTest, create_app
-from road_test.web.router import FakeRouter
+from road_test.web.router import FakeRouter, student_session_key
 
-from conftest import CLASSROOM_KEY, DOWN_KEY, FRAME_COUNT, TEACHER_KEY, FakeDetector, router_answers
+from conftest import (DOWN_STUDENT, ENDED_STUDENT, FRAME_COUNT, STUDENT, TEACHER_KEY, FakeDetector, router_answers,
+                      signed_in)
 
 SITTING = 5400
 EXPIRED_NOTICE = "這堂課已經結束，或登入已失效，請重新登入"
@@ -28,10 +31,11 @@ def clock() -> Clock:
 
 
 @pytest.fixture
-def fake(data_dir) -> FakeRouter:
+def fake(data_dir, clock) -> FakeRouter:
     (data_dir / "videos").mkdir()
     (data_dir / "videos" / "0016E5.mp4").write_bytes(b"training video")
-    return FakeRouter(router_answers(), down={DOWN_KEY}, login_as=CLASSROOM_KEY, expires_in=SITTING)
+    return FakeRouter(router_answers(), down={student_session_key(DOWN_STUDENT)}, login_as=STUDENT, expires_in=SITTING,
+                      clock=clock)
 
 
 @pytest.fixture
@@ -75,18 +79,31 @@ def test_the_home_page_only_offers_login_when_signed_out(site) -> None:
     assert not re.search(r"<script(?![^>]*\bsrc=)", page.text), "CSP 不准 inline script"
 
 
-def test_signing_in_stores_the_classroom_key_in_a_locked_down_cookie_and_opens_the_brief(site) -> None:
+def cookie_payload(cookie: str) -> dict:
+    """學生 cookie 有簽章但沒加密：誰拿到都讀得到裡面寫了什麼。"""
+    body = cookie.split(";")[0].split("=", 1)[1].split(".")[0]
+    return json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+
+
+def test_signing_in_stores_only_the_student_identity_in_a_locked_down_cookie_and_opens_the_brief(site, clock) -> None:
     response = sign_in(site)
 
     assert (response.status_code, response.headers["location"]) == (303, "/brief")
-    cookie = set_cookie(response, "road_test_classroom")
-    assert cookie.startswith(f"road_test_classroom={CLASSROOM_KEY};"), "金鑰原樣放進 cookie"
+    cookie = set_cookie(response, "road_test_student")
     lowered = cookie.lower()
-    assert "httponly" in lowered and "secure" in lowered and "samesite=lax" in lowered
-    assert f"max-age={SITTING}" in lowered, "有效到 expires_in"
-    assert CLASSROOM_KEY not in response.headers["location"], "金鑰不出現在網址"
-    assert CLASSROOM_KEY not in response.text
+    assert "httponly" in lowered and "secure" in lowered and "samesite=lax" in lowered and "path=/" in lowered
+    assert f"max-age={SITTING}" in lowered, "有效到 ID token 的 exp，也就是這堂課結束"
+    assert cookie_payload(cookie) == {"student_id": 1234, "class_id": 56, "class_session_id": 789,
+                                      "expires": int(clock.now) + SITTING}, "不存金鑰，也不存顯示名稱"
+    assert not set_cookie(response, "road_test_classroom"), "不再發課堂金鑰的 cookie"
     assert site.get("/brief").status_code == 200
+
+
+def test_the_student_cookie_stops_working_when_the_class_ends_even_if_the_browser_keeps_it(site, clock) -> None:
+    sign_in(site)
+    clock.now += SITTING
+
+    assert site.get("/downloads/train_yolo.py").status_code == 401
 
 
 def test_login_uses_state_and_pkce_in_a_short_signed_cookie_on_the_auth_path(site) -> None:
@@ -146,7 +163,7 @@ def test_a_bad_callback_returns_home_with_a_readable_notice(site, params) -> Non
 
     response = site.get("/auth/callback", params=params)
 
-    assert not set_cookie(response, "road_test_classroom")
+    assert not set_cookie(response, "road_test_student")
     assert "沒有完成" in notice_after(site, response)
 
 
@@ -177,7 +194,7 @@ def test_a_login_that_took_too_long_returns_home(site, clock) -> None:
 
     response = site.get("/auth/callback", params={"code": query["code"], "state": query["state"]})
 
-    assert not set_cookie(response, "road_test_classroom")
+    assert not set_cookie(response, "road_test_student")
     assert "沒有完成" in notice_after(site, response)
 
 
@@ -204,7 +221,7 @@ def test_when_the_router_cannot_finish_the_login_the_home_page_says_so(site, fak
 
     response = sign_in(site)
 
-    assert not set_cookie(response, "road_test_classroom")
+    assert not set_cookie(response, "road_test_student")
     assert UNAVAILABLE_NOTICE in notice_after(site, response)
 
 
@@ -220,51 +237,66 @@ def test_signing_out_clears_the_cookie_and_returns_home(site) -> None:
     response = site.post("/auth/logout")
 
     assert (response.status_code, response.headers["location"]) == (303, "/")
-    cleared = set_cookie(response, "road_test_classroom").lower()
+    cleared = set_cookie(response, "road_test_student").lower()
     assert "max-age=0" in cleared and "path=/" in cleared
     assert site.get("/downloads/train_yolo.py").status_code == 401
 
 
-def test_a_key_the_router_no_longer_accepts_is_cleared_and_sends_the_student_home(site, fake) -> None:
-    fake.login_as = "vcr_sk_ended"
+def test_a_student_the_router_no_longer_accepts_is_cleared_and_sent_home(site, fake) -> None:
+    fake.login_as = ENDED_STUDENT
     sign_in(site)
 
     response = site.get("/brief")
 
-    assert "max-age=0" in set_cookie(response, "road_test_classroom").lower()
+    assert "max-age=0" in set_cookie(response, "road_test_student").lower()
     assert EXPIRED_NOTICE in notice_after(site, response)
 
 
 def test_when_the_router_is_down_the_cookie_stays(site, fake) -> None:
-    fake.login_as = DOWN_KEY
+    fake.login_as = DOWN_STUDENT
     sign_in(site)
 
     page, download = site.get("/brief"), site.get("/downloads/train_yolo.py")
 
-    assert not set_cookie(page, "road_test_classroom") and not set_cookie(download, "road_test_classroom")
+    assert not set_cookie(page, "road_test_student") and not set_cookie(download, "road_test_student")
     assert download.status_code == 503
     assert page.status_code == 503 and UNAVAILABLE_NOTICE in page.text, "留在原網址，重新整理就能再試"
 
 
-def test_a_key_that_stopped_working_cannot_download_and_is_cleared(site, fake) -> None:
-    fake.login_as = "vcr_sk_ended"
+def test_a_student_who_stopped_being_valid_cannot_download_and_is_cleared(site, fake) -> None:
+    fake.login_as = ENDED_STUDENT
     sign_in(site)
 
     response = site.get("/downloads/train_yolo.py")
 
     assert response.status_code == 401
-    assert "max-age=0" in set_cookie(response, "road_test_classroom").lower()
+    assert "max-age=0" in set_cookie(response, "road_test_student").lower()
 
 
-def test_a_personal_key_in_the_cookie_is_not_a_student_login(site, fake) -> None:
-    fake.login_as = TEACHER_KEY
-    sign_in(site)
+def test_a_teacher_cookie_is_not_a_student_cookie(site) -> None:
+    teacher = signed_in(TEACHER_KEY)["Cookie"].split("=", 1)[1]
 
-    assert site.get("/downloads/train_yolo.py").status_code == 401
+    response = site.get("/api/student", headers={"Cookie": f"road_test_student={teacher}"})
+
+    assert response.status_code == 401
 
 
-def test_the_key_is_never_in_a_page(site) -> None:
-    sign_in(site)
+def test_a_student_cookie_is_not_a_teacher_cookie(site) -> None:
+    student = set_cookie(sign_in(site), "road_test_student").split(";")[0].split("=", 1)[1]
+    site.cookies.clear()
 
-    for path in ("/", "/brief"):
-        assert CLASSROOM_KEY not in site.get(path).text
+    response = site.get("/api/teacher/classes", headers={"Cookie": f"road_test_teacher={student}"})
+
+    assert response.status_code == 401
+
+
+def test_a_changed_student_cookie_is_signed_out(site) -> None:
+    value = set_cookie(sign_in(site), "road_test_student").split(";")[0].split("=", 1)[1]
+    site.cookies.clear()
+    signature = value.partition(".")[2]
+    other = base64.urlsafe_b64encode(json.dumps({"student_id": 1235, "class_id": 56, "class_session_id": 789,
+                                                 "expires": 9_999_999_999}).encode()).rstrip(b"=").decode()
+
+    response = site.get("/api/student", headers={"Cookie": f"road_test_student={other}.{signature}"})
+
+    assert response.status_code == 401

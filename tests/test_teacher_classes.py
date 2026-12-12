@@ -6,7 +6,7 @@ import logging
 
 import pytest
 
-from conftest import ADMIN_KEY, CLASSROOM_KEY, DOWN_KEY, NO_CLASS_KEY, TEACHER_KEY, as_student, bearer, signed_in
+from conftest import ADMIN_KEY, STUDENT, DOWN_STUDENT, NO_CLASS_KEY, TEACHER_KEY, as_student, signed_in
 
 
 def test_without_a_teacher_cookie_the_teacher_api_is_refused(client) -> None:
@@ -38,13 +38,13 @@ def test_a_teacher_without_classes_has_nothing_to_manage(client) -> None:
     assert response.json()["detail"] == "你沒有可管理的班級"
 
 
-def test_a_classroom_key_cannot_use_the_teacher_api(client) -> None:
+def test_a_student_cannot_use_the_teacher_api(client) -> None:
     for method, path, body in [("get", "/api/teacher/classes", None),
                                ("get", "/api/teacher/classes/56", None),
                                ("post", "/api/teacher/classes/56/groups", {"name": "第 1 組"}),
                                ("put", "/api/teacher/classes/56/final", {"open": True})]:
-        response = client.request(method, path, json=body, headers=signed_in(CLASSROOM_KEY))
-        assert response.status_code == 401, f"{method.upper()} {path}：課堂金鑰不能用老師的功能"
+        response = client.request(method, path, json=body, headers=signed_in(STUDENT))
+        assert response.status_code == 401, f"{method.upper()} {path}：學生不能用老師的功能"
     assert client.get("/api/teacher/classes/56", headers=signed_in(TEACHER_KEY)).json()["groups"] == []
 
 
@@ -120,20 +120,21 @@ def test_every_response_allows_only_the_sites_own_scripts(client, path) -> None:
     assert "script-src 'self'" in policy, f"{path}：不載入第三方 script、不跑 inline script"
 
 
-def test_the_key_never_shows_up_in_responses_or_logs(client, caplog) -> None:
+def test_cookies_and_the_service_credential_never_show_up_in_responses_or_logs(client, caplog) -> None:
     caplog.set_level(logging.DEBUG)
-    bodies = [client.get("/api/teacher/classes", headers=bearer(key)).text
-              for key in (TEACHER_KEY, NO_CLASS_KEY, CLASSROOM_KEY, DOWN_KEY, "vcr_sk_" + "x" * 48)]
-    bodies += [client.get("/api/student", headers=as_student(key)).text for key in (CLASSROOM_KEY, DOWN_KEY)]
+    secrets = [signed_in(who)["Cookie"].split("=", 1)[1] for who in (TEACHER_KEY, NO_CLASS_KEY, STUDENT, DOWN_STUDENT)]
+    secrets.append("road-test-credential")
+    bodies = [client.get("/api/teacher/classes", headers=signed_in(who)).text for who in (TEACHER_KEY, NO_CLASS_KEY)]
+    bodies += [client.get("/api/student", headers=as_student(who)).text for who in (STUDENT, DOWN_STUDENT)]
     bodies.append(add_group(client, 56, "第 1 組").text)
 
     logged = "\n".join(r.getMessage() for r in caplog.records)
-    for key in (TEACHER_KEY, NO_CLASS_KEY, CLASSROOM_KEY, DOWN_KEY):
-        assert all(key not in body for body in bodies), "回應不含金鑰"
-        assert key not in logged, "記錄不含完整金鑰"
-    assert DOWN_KEY[:11] in logged, "router 連不上時的記錄只寫前綴"
+    for secret in secrets:
+        assert all(secret not in body for body in bodies), "回應不含 cookie"
+        assert secret not in logged, "記錄不含 cookie 或 Service Credential"
+    assert "學生 1299" in logged, "router 連不上時的記錄寫是哪個學生"
     stored = b"".join(p.read_bytes() for p in client.app.state.store.path.parent.rglob("*") if p.is_file())
-    assert TEACHER_KEY.encode() not in stored, "路考資料夾裡不存金鑰"
+    assert not any(secret.encode() in stored for secret in secrets), "路考資料夾裡不存 cookie"
 
 
 def test_the_site_starts_on_a_fresh_database_and_leaves_the_old_one_alone(data_dir, open_site) -> None:

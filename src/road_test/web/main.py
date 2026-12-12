@@ -4,10 +4,10 @@
   ROAD_TEST_DATA          路考資料夾（必填，見 README）
   ROAD_TEST_WORKERS、ROAD_TEST_THREADS、ROAD_TEST_IDLE_MINUTES、ROAD_TEST_MAX_UPLOAD_MB  見 settings.py
   VANS_SIGNALS_URL、VANS_SIGNALS_TOKEN  錯誤送到 vans-signals（兩個都設定才送，見 signals.py）
-  VCR_URL、VCR_SERVICE_CREDENTIAL  router 的 Key Check（驗課堂金鑰，見 key_check.py）
+  VCR_URL、VCR_SERVICE_CREDENTIAL  router 的 Student Check 和 teacher-classes（見 router_client.py）
   ROAD_TEST_ROUTER        real（預設）或 fake（本機開發用，正式環境拒絕啟動，見 router.py）
   VCR_OAUTH_CLIENT_ID、VCR_OAUTH_CLIENT_SECRET、ROAD_TEST_PUBLIC_URL  登入（見 oauth.py）
-  ROAD_TEST_TEACHER_COOKIE_SECRET  老師 cookie 和登入途中 cookie 共用的簽章密語（Fly secret，正式環境沒設就拒絕啟動）
+  ROAD_TEST_TEACHER_COOKIE_SECRET  老師、學生和登入途中 cookie 共用的簽章密語（Fly secret，正式環境沒設就拒絕啟動）
 """
 import argparse
 import os

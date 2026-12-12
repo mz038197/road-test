@@ -14,9 +14,9 @@ src/road_test/      Python 套件，網站和老師工具都從這裡 import
   web/              路考網站（FastAPI）
     app.py          HTTP API；create_app(資料夾, 偵測器, 路考, router=…) 讓測試換成假偵測器、假的 router
     router.py       router 介面：跟 router 打交道的事都經過它；正式環境接真的，測試和本機開發接假的
-    oauth.py        到 router 登入、用授權碼換課堂金鑰（state、PKCE）
+    oauth.py        到 router 登入、用授權碼換 ID token 並驗過（state、PKCE、JWKS）
     login.py        /auth 的登入、callback、登出和 cookie
-    key_check.py    呼叫 router 的 Key Check 驗課堂金鑰（通過的留 60 秒）
+    student_check.py  呼叫 router 的 Student Check 確認學生還在這堂課（通過的留 60 秒）
     store.py        交件、偵測結果、成績、組別、組員存在 SQLite
     worker.py       排隊：先偵測計分幀算成績，再補完其餘的幀
     results.py      偵測框 → 成績（加上影片幀號）
@@ -65,11 +65,11 @@ uv run road-test-site --host 0.0.0.0 --port 8080
 
 `ROAD_TEST_STUDENT`：學生訓練程式的資料夾（預設 repo 的 `student/`；Docker 映像裡是 `/app/student`）。
 
-`VCR_URL`（預設 `https://ai.vanscoding.com`）、`VCR_SERVICE_CREDENTIAL`：網站用 router 的 Key Check 驗課堂金鑰（`src/road_test/web/key_check.py`，見 `docs/adr/0001-identity-comes-from-router-keys.md`）。通過的結果留 60 秒，最多等 router 3 秒；router 連不上、逾時、5xx、429、401 都回「驗證服務暫時無法使用，請稍後再試」，並送一筆 ERROR 到 vans-signals（只寫金鑰前綴）。本機沒設定 `VCR_SERVICE_CREDENTIAL` 時，router 會回 401，所以金鑰的功能都不能用；測試接假的 router。
+`VCR_URL`（預設 `https://ai.vanscoding.com`）、`VCR_SERVICE_CREDENTIAL`：網站用 router 的 Student Check 確認學生 cookie 裡的學生在這堂課還有效（`src/road_test/web/student_check.py`，見 `docs/adr/0004-student-sign-in-keeps-only-an-identity.md`）。通過的結果用學生和課堂當索引留 60 秒，最多等 router 3 秒；router 連不上、逾時、5xx、429、401 都回「驗證服務暫時無法使用，請稍後再試」，不登出，並送一筆 ERROR 到 vans-signals。本機沒設定 `VCR_SERVICE_CREDENTIAL` 時，router 會回 401，所以學生的功能都不能用；測試接假的 router。
 
 `ROAD_TEST_ROUTER`：`real`（預設）或 `fake`。本機開發設成 `fake` 就不用連 router，按「登入」是 56 班的學生，開 `/admin` 是 56 班的老師。在 Fly 上設成 `fake` 時網站拒絕啟動。
 
-`VCR_OAUTH_CLIENT_ID`（預設 `road-test`）、`VCR_OAUTH_CLIENT_SECRET`、`ROAD_TEST_PUBLIC_URL`（預設 `https://lukao.vanscoding.com`，callback 是它加 `/auth/callback`，要跟 router 登記的一樣）：學生經 router 的 OAuth 登入。`ROAD_TEST_TEACHER_COOKIE_SECRET`：唯一一把 cookie 簽章密語，老師 cookie 和登入途中那張 cookie 各從它導出自己的簽章密鑰，換掉它所有老師都要重新登入，正在登入的人也要重按一次。**正式環境沒設定時網站拒絕啟動**，部署前要先 `flyctl secrets set`。secret 都放 Fly secrets，不進 git。本機設 `ROAD_TEST_ROUTER=fake` 時按「登入」就直接登入成 56 班的學生，開 `/admin` 就直接登入成 56 班的老師。
+`VCR_OAUTH_CLIENT_ID`（預設 `road-test`）、`VCR_OAUTH_CLIENT_SECRET`、`ROAD_TEST_PUBLIC_URL`（預設 `https://lukao.vanscoding.com`，callback 是它加 `/auth/callback`，要跟 router 登記的一樣）：學生（`openid student`）和老師（`openid teacher`）經 router 的 OAuth 登入。`ROAD_TEST_TEACHER_COOKIE_SECRET`：唯一一把 cookie 簽章密語，老師 cookie、學生 cookie 和登入途中那張 cookie 各從它導出自己的簽章密鑰，換掉它所有老師和學生都要重新登入，正在登入的人也要重按一次。**正式環境沒設定時網站拒絕啟動**，部署前要先 `flyctl secrets set`。secret 都放 Fly secrets，不進 git。本機設 `ROAD_TEST_ROUTER=fake` 時按「登入」就直接登入成 56 班的學生，開 `/admin` 就直接登入成 56 班的老師。
 
 `VANS_SIGNALS_URL`、`VANS_SIGNALS_TOKEN`：網站的 ERROR 記錄（交件偵測失敗、請求裡沒想到的錯）送到 vans-signals，Slack 上 Source 是 `road-test`（Fly 上放 secrets）。兩個都設定才送，本機不用設定。送的時候不等、約 2 秒逾時、不重送，送失敗不影響使用者。見 `docs/adr/0002-errors-go-to-vans-signals.md`。
 
@@ -86,7 +86,7 @@ uv run road-test-site --host 0.0.0.0 --port 8080
 
 ### 交件頁 `/submit.html`
 
-學生從首頁登入後進來，不用貼金鑰（課堂金鑰在 HttpOnly cookie 裡），只看得到自己班級的組別。班級還沒有組別時顯示「這一班還沒開放路考」。選好組別之後看得到全部組員，可以交件、看自己這組的路考紀錄（含交件人）和結果。課堂結束或被停用時回首頁並說明原因；router 連不上時顯示「驗證服務暫時無法使用」，不會被登出。
+學生從首頁登入後進來，不用貼金鑰（網站只在 HttpOnly cookie 裡記住學生身分，不存金鑰），只看得到自己班級的組別。班級還沒有組別時顯示「這一班還沒開放路考」。選好組別之後看得到全部組員，可以交件、看自己這組的路考紀錄（含交件人）和結果。課堂結束或被停用時回首頁並說明原因；router 連不上時顯示「驗證服務暫時無法使用」，不會被登出。
 
 ## 資料夾
 
@@ -146,7 +146,7 @@ uv run make-answers --camvid <CamVid資料夾> --out <答案.json>
 |---|---|
 | 程式、前端、學生訓練程式 | Docker 映像（`Dockerfile`），只有 `pyproject.toml`、`uv.lock`、`src/`、`student/` |
 | 路考影片、答案、組別、交件、成績、路考紀錄 | volume `road_test_data`（5 GB，東京 nrt），掛在 `/data` = `ROAD_TEST_DATA`。重新部署不會不見 |
-| router 的 Key Check | Fly secrets `VCR_SERVICE_CREDENTIAL`（road-test 的 Service Credential，它的 SHA-256 加進 router 的 `VCR_SERVICE_TOKENS`，名稱 `road-test`）；`VCR_URL` 不設就是 `https://ai.vanscoding.com` |
+| router 的 Student Check、teacher-classes | Fly secrets `VCR_SERVICE_CREDENTIAL`（road-test 的 Service Credential，它的 SHA-256 加進 router 的 `VCR_SERVICE_TOKENS`，名稱 `road-test`）；`VCR_URL` 不設就是 `https://ai.vanscoding.com` |
 | 登入 | Fly secrets `VCR_OAUTH_CLIENT_SECRET`（router 登記的 client secret）、`ROAD_TEST_TEACHER_COOKIE_SECRET`（cookie 簽章密語，沒設定網站拒絕啟動，用 `openssl rand -hex 32` 產生）；`VCR_OAUTH_CLIENT_ID`、`ROAD_TEST_PUBLIC_URL` 有預設值 |
 | 錯誤送到 vans-signals | Fly secrets `VANS_SIGNALS_URL`、`VANS_SIGNALS_TOKEN`（road-test 自己的 token，它的 SHA-256 加進 vans-signals 的 `SIGNALS_TOKENS`，名稱 `road-test`） |
 | GitHub Actions 部署用的 token | repo secret `FLY_API_TOKEN`（`flyctl tokens create deploy -a road-test`） |

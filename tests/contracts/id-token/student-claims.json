@@ -1,0 +1,13 @@
+{
+  "iss": "https://router.test",
+  "aud": "road-test",
+  "sub": "1234",
+  "iat": 1797062400,
+  "exp": 1797067800,
+  "name": "07王小明",
+  "class_id": 56,
+  "class_name": "週一 程式設計",
+  "class_session_id": 789,
+  "session_name": "第 3 堂",
+  "login_method": "nickname"
+}

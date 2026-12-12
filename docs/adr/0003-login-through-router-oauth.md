@@ -1,6 +1,6 @@
 # 登入改走 router 的 OAuth：學生的 cookie 存課堂金鑰，老師的 cookie 自己簽章
 
-狀態：已採用。修改 ADR 0001（不再貼金鑰、顯示名稱改用 router 給的、老師不再用個人金鑰）。對應 vans_coding_router 的 ADR 0094、0095、0096。
+狀態：已採用。修改 ADR 0001（不再貼金鑰、顯示名稱改用 router 給的、老師不再用個人金鑰）。對應 vans_coding_router 的 ADR 0094、0095、0096。學生登入的部分由 ADR 0004 修改（cookie 不再存課堂金鑰）。
 
 路考網站改成跟 club-booking-board 一樣有首頁登入，學生和老師不再貼金鑰。路考網站在 router 註冊自己的 OAuth Client，允許 `classroom` 和 `openid teacher` 兩種 scope。
 

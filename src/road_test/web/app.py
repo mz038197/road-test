@@ -25,12 +25,13 @@ from pydantic import BaseModel, Field
 
 from road_test import paths
 from road_test.detector import CLASSES, Detector, ModelRejected
-from road_test.web.key_check import UNAVAILABLE_REASON, ClassRef, Identity, Refusal
-from road_test.web.login import (ADMIN_PATH, ATTEMPT_NOTICES, NOTICE_HEADER, NOTICES, TeacherCookie, TeacherSession,
-                                 back_home, classroom_identity, clear_classroom_cookie, clear_marker, has_marker,
-                                 login_routes, require_student)
+from road_test.web.login import (ADMIN_PATH, ATTEMPT_NOTICES, NOTICE_HEADER, NOTICES, OLD_CLASSROOM_COOKIE,
+                                 StudentCookie, TeacherCookie, TeacherSession, back_home, clear_marker,
+                                 clear_old_classroom_cookie, clear_student_cookie, has_marker, login_routes, require_student)
 from road_test.web.router import Router
-from road_test.web.teacher_classes import ManagedClasses
+from road_test.web.router_client import UNAVAILABLE_REASON, Refusal
+from road_test.web.student_check import Identity
+from road_test.web.teacher_classes import ClassRef, ManagedClasses
 from road_test.web.upload_limit import UploadLimit
 from road_test.web.results import score_result
 from road_test.web.settings import DEFAULT_MAX_UPLOAD_MB
@@ -110,11 +111,12 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
     student_dir：發給學生的訓練程式（預設 paths.student_dir()）；clock：現在幾秒（測試換成假時鐘）；
     max_upload_bytes：交件的大小上限（超過回 413，見 upload_limit.py）；
     router：router 介面，跟 router 打交道的事都經過它（見 router.py；main 依環境選，測試接假的 router）；
-    cookie_secret：老師 cookie 和登入途中 cookie 共用的簽章密語（ROAD_TEST_TEACHER_COOKIE_SECRET，正式環境由 main
-    要求一定要有）；沒給就每次啟動隨機產生（本機開發），重啟後老師要重新登入。
+    cookie_secret：老師、學生和登入途中 cookie 共用的簽章密語（ROAD_TEST_TEACHER_COOKIE_SECRET，正式環境由 main
+    要求一定要有）；沒給就每次啟動隨機產生（本機開發），重啟後老師和學生要重新登入。
     """
     signing_secret = (cookie_secret or secrets.token_hex(32)).encode()
     teacher_cookie = TeacherCookie(signing_secret, clock)
+    student_cookie = StudentCookie(signing_secret, clock)
     data_dir = Path(data_dir)
     student_dir = Path(student_dir) if student_dir else paths.student_dir()
     store = Store(data_dir)
@@ -138,6 +140,14 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
         return response
 
+    @app.middleware("http")
+    async def drop_the_old_classroom_cookie(request: Request, call_next):
+        # ADR 0004：舊的課堂金鑰 cookie 一看到就刪掉。它不算登入，網站也不拿它去換新的 cookie
+        response = await call_next(request)
+        if OLD_CLASSROOM_COOKIE in request.cookies:
+            clear_old_classroom_cookie(response)
+        return response
+
     @app.exception_handler(Exception)
     async def unexpected(request: Request, exc: Exception):
         # 記在 road_test 底下才會送到 vans-signals（見 signals.py）；不記查詢字串，網址上可能有簽章
@@ -156,7 +166,7 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         return f"/api/submissions/{row['id']}/video?e={expires}&t={video_signature(row, expires)}"
 
     def teacher(request: Request) -> TeacherSession:
-        """老師只看網站自己簽章的老師 cookie；課堂金鑰和 Authorization 標頭都進不了後台。"""
+        """老師只看網站自己簽章的老師 cookie；學生 cookie 和 Authorization 標頭都進不了後台。"""
         session = teacher_cookie.read(request)
         if session is None:
             raise HTTPException(401, NOTICES["login_required"], headers={NOTICE_HEADER: "login_required"})
@@ -176,21 +186,24 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         return answer
 
     def student(request: Request) -> Identity:
-        """登入的學生（cookie 裡的課堂金鑰，ADR 0003）：只能在自己的 class_id 裡選組、交件、看自己這組。"""
+        """登入的學生（學生 cookie 加 Student Check，ADR 0004）：只能在自己的 class_id 裡選組、交件、看自己這組。"""
         try:
             return require_student(request, identify(request))
         except HTTPException as refused:
             if refused.status_code != 401 or teacher_cookie.read(request) is None:
                 raise
-            # 老師是登入的，只是不是學生：別導回首頁說「請先登入」。失效的課堂金鑰照樣清掉
+            # 老師是登入的，只是不是學生：別導回首頁說「請先登入」。失效的學生 cookie 照樣清掉
             headers = {STUDENTS_ONLY_HEADER: "1"}
             if "Set-Cookie" in refused.headers:
                 headers["Set-Cookie"] = refused.headers["Set-Cookie"]
             raise HTTPException(403, STUDENTS_ONLY, headers=headers) from None
 
     def identify(request: Request) -> Identity | Refusal | None:
-        """問 Key Check 這把課堂金鑰是誰；每次通過都讓組員的顯示名稱跟著 router（ADR 0003）。"""
-        who = classroom_identity(request, router)
+        """問 Student Check 學生 cookie 裡的學生還有沒有效；每次通過都讓組員的顯示名稱跟著 router（ADR 0004）。"""
+        session = student_cookie.read(request)
+        if session is None:
+            return None
+        who = router.check_student(session.student_id, session.class_session_id)
         if isinstance(who, Identity) and who.display_name:
             store.update_display_name(who.class_id, who.student_id, who.display_name)
         return who
@@ -206,11 +219,11 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
 
     @app.get("/api/me")
     def who_am_i(request: Request, response: Response):
-        """標題列要顯示的身分，不回 401。金鑰被拒就清掉；router 連不上時留著 cookie，並帶上要顯示的原因。"""
+        """標題列要顯示的身分，不回 401。學生被拒就清掉學生 cookie；router 連不上時留著 cookie，並帶上要顯示的原因。"""
         response.headers["Cache-Control"] = "no-store"
         who = identify(request)
         if isinstance(who, Refusal) and not who.is_outage:
-            clear_classroom_cookie(response)
+            clear_student_cookie(response)
         session = teacher_cookie.read(request)
         if session is not None:
             return {"role": "teacher", "display_name": session.display_name}
@@ -234,7 +247,7 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
                 "finals_left": member and store.finals_left(member)}
 
     def membership(who: Identity) -> tuple[sqlite3.Row | None, Member | None]:
-        """課堂金鑰的學生在自己班級選的組：組員資料列（含組名）和 Member；還沒選組兩個都是 None。"""
+        """這個學生在自己班級選的組：組員資料列（含組名）和 Member；還沒選組兩個都是 None。"""
         row = store.member(who.class_id, who.student_id)
         return row, row and Member(who.class_id, row["group_id"], who.student_id)
 
@@ -265,7 +278,7 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
     @app.post("/api/student/group", status_code=201)
     def join_group(body: Join, who: Identity = Depends(student)):
         """第一次進來選組，之後鎖定；選錯由老師改。只能選自己班級的組。顯示名稱是 router 給的，
-        還沒部署 display_name 的 router 不給名字時先用學生編號，之後驗金鑰時會更新。"""
+        還沒部署 display_name 的 router 不給名字時先用學生編號，之後 Student Check 時會更新。"""
         name = who.display_name or student_label(who.student_id)
         try:
             return member_view(store.join(who.class_id, who.student_id, body.group_id, name))
@@ -410,7 +423,7 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
             raise HTTPException(404, "找不到路考影片，請通知老師。")
         return FileResponse(path, media_type="video/mp4")
 
-    app.include_router(login_routes(router, clock, signing_secret, teacher_cookie))
+    app.include_router(login_routes(router, clock, signing_secret, teacher_cookie, student_cookie))
 
     @app.get(ADMIN_PATH)
     def admin(request: Request):
@@ -434,7 +447,7 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         is_teacher = teacher_cookie.read(request) is not None
         outage = isinstance(who, Refusal) and who.is_outage
         refused = isinstance(who, Refusal) and not outage
-        ended = refused or (who is None and has_marker(request))  # 課堂結束或金鑰失效，說一次就清掉標記
+        ended = refused or (who is None and has_marker(request))  # 課堂結束或登入失效，說一次就清掉標記
         if ended and not is_teacher and notice not in ATTEMPT_NOTICES:
             notice = "expired"
         if outage and not is_teacher:
@@ -445,7 +458,7 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
             actions = STUDENT_ACTIONS if isinstance(who, Identity) else SIGNED_OUT_ACTIONS
         response = home_page(notice, actions, TEACHER_ENTRY if is_teacher else "")
         if refused:
-            clear_classroom_cookie(response)
+            clear_student_cookie(response)
         if ended:
             clear_marker(response)
         return response
@@ -474,12 +487,12 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
 
     @app.get("/brief")
     def brief(request: Request):
-        """委託頁：要登入（學生或老師）。Key Check 拒絕就清 cookie 回首頁；router 連不上時不清 cookie。"""
+        """委託頁：要登入（學生或老師）。Student Check 拒絕就清學生 cookie 回首頁；router 連不上時不清 cookie。"""
         return page_gate(request) or FileResponse(PAGES / "brief.html", media_type="text/html",
                                                   headers={"Cache-Control": "private, no-cache", "Vary": "Cookie"})
 
     def signed_in(request: Request) -> Identity | TeacherSession:
-        """下載要登入（學生或老師）：沒登入或金鑰失效回 401（失效時清 cookie），router 連不上回 503、不清 cookie。"""
+        """下載要登入（學生或老師）：沒登入或登入失效回 401（失效時清 cookie），router 連不上回 503、不清 cookie。"""
         return teacher_cookie.read(request) or require_student(request, identify(request))
 
     # 委託頁的下載：要登入
@@ -604,7 +617,7 @@ class FrontEnd(StaticFiles):
         response = await super().get_response(path, scope)  # 沒有這個檔案照樣 404
         if path in PUBLIC_FILES:
             return response
-        stopped = await run_in_threadpool(self._gate, Request(scope))  # Key Check 會等 router，不能卡住事件迴圈
+        stopped = await run_in_threadpool(self._gate, Request(scope))  # Student Check 會等 router，不能卡住事件迴圈
         if stopped is not None:
             return stopped
         response.headers["Cache-Control"] = "private, no-cache"

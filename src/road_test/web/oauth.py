@@ -1,11 +1,11 @@
-"""路考網站這個 OAuth Client：到 router 登入、用授權碼換課堂金鑰（road-test ADR 0003、router ADR 0094）。
+"""路考網站這個 OAuth Client：到 router 登入、用授權碼換 ID token 並驗過（road-test ADR 0003、0004，router ADR 0094、0109）。
 
-  VCR_URL                  router 的網址，見 key_check.py
+  VCR_URL                  router 的網址，見 router_client.py
   VCR_OAUTH_CLIENT_ID      在 router 登記的 client id，預設 road-test
   VCR_OAUTH_CLIENT_SECRET  client secret（Fly secret，不進 git）
   ROAD_TEST_PUBLIC_URL     路考網站的公開網址，預設 https://lukao.vanscoding.com；callback 要跟 router 登記的一樣
 
-router 回的 refresh_token 不使用：課堂金鑰的效期就是這堂課。
+學生走 `openid student`、老師走 `openid teacher`：router 只回 ID token，不回金鑰，也不回 refresh token。
 """
 import logging
 import time
@@ -16,7 +16,7 @@ from urllib.parse import quote_plus, urlencode
 import httpx
 import jwt
 
-from road_test.web.key_check import DEFAULT_URL, TIMEOUT_SECONDS, UNAVAILABLE_REASON
+from road_test.web.router_client import DEFAULT_URL, TIMEOUT_SECONDS, UNAVAILABLE_REASON
 
 DEFAULT_CLIENT_ID = "road-test"
 DEFAULT_PUBLIC_URL = "https://lukao.vanscoding.com"
@@ -29,13 +29,12 @@ log = logging.getLogger(__name__)  # road_test 底下的 ERROR 會送到 vans-si
 
 
 @dataclass(frozen=True)
-class ClassroomGrant:
-    """換到的課堂金鑰和它還能用幾秒（到這堂課結束）。"""
-    key: str
-    expires_in: int
-
-    def __repr__(self) -> str:  # 金鑰不能跟著例外或記錄跑出去
-        return f"ClassroomGrant(expires_in={self.expires_in})"
+class StudentGrant:
+    """驗過的 Student ID Token 說的學生：router 的學生 id、班級、課堂，和 ID token 的 exp（這堂課結束的時間）。"""
+    student_id: int
+    class_id: int
+    class_session_id: int
+    expires: int
 
 
 @dataclass(frozen=True)
@@ -86,7 +85,7 @@ class OAuthClient:
         return f"{self._router_url}/oauth/authorize?{query}"
 
     def student_login_url(self, state: str, code_challenge: str) -> str:
-        return self._login_url("classroom", state, code_challenge)
+        return self._login_url("openid student", state, code_challenge)
 
     def teacher_login_url(self, state: str, code_challenge: str) -> str:
         return self._login_url("openid teacher", state, code_challenge)
@@ -109,18 +108,8 @@ class OAuthClient:
             return UNAVAILABLE_LOGIN
         return response
 
-    def exchange_student_code(self, code: str, code_verifier: str) -> ClassroomGrant | LoginFailure:
-        response = self._redeem(code, code_verifier)
-        if isinstance(response, LoginFailure):
-            return response
-        grant = _read_grant(response)
-        if grant is None:
-            log.error("OAuth token 的回應不符合合約")
-            return UNAVAILABLE_LOGIN
-        return grant
-
-    def exchange_teacher_code(self, code: str, code_verifier: str) -> TeacherGrant | LoginFailure:
-        """換 ID token，驗簽章（router 的 JWKS）、issuer、audience、到期，拿到老師的 user id 和顯示名稱。"""
+    def _id_token_claims(self, code: str, code_verifier: str, required: tuple[str, ...]) -> dict | LoginFailure:
+        """換 ID token，驗簽章（router 的 JWKS）、issuer、audience、到期，回傳裡面的 claims。學生和老師用同一套驗法。"""
         response = self._redeem(code, code_verifier)
         if isinstance(response, LoginFailure):
             return response
@@ -131,9 +120,29 @@ class OAuthClient:
         if not isinstance(token, str) or not token:
             log.error("OAuth token 的回應不符合合約")
             return UNAVAILABLE_LOGIN
-        return self._verify(token)
+        return self._verify(token, required)
 
-    def _verify(self, token: str) -> TeacherGrant | LoginFailure:
+    def exchange_student_code(self, code: str, code_verifier: str) -> StudentGrant | LoginFailure:
+        """`openid student`：Student ID Token 說的學生和課堂，到期是 ID token 的 exp（ADR 0004）。"""
+        claims = self._id_token_claims(code, code_verifier, ("class_id", "class_session_id"))
+        if isinstance(claims, LoginFailure):
+            return claims
+        subject, class_id, session_id = claims["sub"], claims["class_id"], claims["class_session_id"]
+        if not _is_user_id(subject) or type(class_id) is not int or type(session_id) is not int:
+            return _bad_token("sub、class_id 或 class_session_id 不符合合約")
+        return StudentGrant(int(subject), class_id, session_id, int(claims["exp"]))
+
+    def exchange_teacher_code(self, code: str, code_verifier: str) -> TeacherGrant | LoginFailure:
+        """`openid teacher`：ID token 說的老師的 user id 和顯示名稱。"""
+        claims = self._id_token_claims(code, code_verifier, ())
+        if isinstance(claims, LoginFailure):
+            return claims
+        subject, name = claims["sub"], claims.get("name", "")
+        if not _is_user_id(subject) or not isinstance(name, str):
+            return _bad_token("sub 或 name 不符合合約")
+        return TeacherGrant(int(subject), name)
+
+    def _verify(self, token: str, required: tuple[str, ...]) -> dict | LoginFailure:
         try:
             header = jwt.get_unverified_header(token)
         except jwt.InvalidTokenError as e:
@@ -147,15 +156,11 @@ class OAuthClient:
         if jwk is None or jwk.get("alg") != alg:  # 演算法看 JWKS 登記的，不照 token 自己說的
             return _bad_token("JWKS 沒有對應的金鑰")
         try:
-            claims = jwt.decode(token, jwt.PyJWK(jwk, alg).key, algorithms=[alg], audience=self._client_id,
-                                issuer=self._router_url, leeway=CLOCK_SKEW_SECONDS,
-                                options={"require": ["exp", "iss", "aud", "sub"]})
+            return jwt.decode(token, jwt.PyJWK(jwk, alg).key, algorithms=[alg], audience=self._client_id,
+                              issuer=self._router_url, leeway=CLOCK_SKEW_SECONDS,
+                              options={"require": ["exp", "iss", "aud", "sub", *required]})
         except (jwt.InvalidTokenError, jwt.PyJWKError) as e:
             return _bad_token(type(e).__name__)
-        subject, name = claims["sub"], claims.get("name", "")
-        if not (isinstance(subject, str) and subject.isascii() and subject.isdigit()) or not isinstance(name, str):
-            return _bad_token("sub 或 name 不符合合約")
-        return TeacherGrant(int(subject), name)
 
     def _signing_key(self, kid: str) -> dict | None | LoginFailure:
         """這個 kid 的公鑰；沒看過就重抓 JWKS（router 換金鑰），找不到的 kid 一分鐘內不重抓。"""
@@ -188,12 +193,6 @@ def _error_code(response: httpx.Response) -> str:
         return ""
 
 
-def _read_grant(response: httpx.Response) -> ClassroomGrant | None:
-    try:
-        body = response.json()
-        key, expires_in = body["access_token"], body["expires_in"]
-    except (ValueError, KeyError, TypeError):
-        return None
-    if not isinstance(key, str) or not key or type(expires_in) is not int or expires_in <= 0:
-        return None
-    return ClassroomGrant(key, expires_in)
+def _is_user_id(subject) -> bool:
+    """router 的 sub 是 user id 的十進位字串。"""
+    return isinstance(subject, str) and subject.isascii() and subject.isdigit()

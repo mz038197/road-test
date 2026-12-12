@@ -1,0 +1,6 @@
+{
+  "id_token": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ii4uLiJ9.eyIuLi4iOiIuLi4ifQ.c2lnbmF0dXJl",
+  "token_type": "Bearer",
+  "expires_in": 5400,
+  "scope": "openid student"
+}
