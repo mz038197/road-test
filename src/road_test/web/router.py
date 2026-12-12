@@ -3,7 +3,7 @@
 正式環境接真的 router（RealRouter），測試和本機開發接假的 router（FakeRouter）。
 
   ROAD_TEST_ROUTER  real（預設）或 fake。fake 只能在本機用：在 Fly 上（有 FLY_APP_NAME）會拒絕啟動
-  VCR_URL、VCR_SERVICE_CREDENTIAL  真的 router，見 student_check.py
+  VCR_URL、VCR_SERVICE_CREDENTIAL  真的 router，見 router_client.py
   VCR_OAUTH_CLIENT_ID、VCR_OAUTH_CLIENT_SECRET、ROAD_TEST_PUBLIC_URL  登入，見 oauth.py
 """
 import base64
@@ -16,7 +16,8 @@ from urllib.parse import urlencode
 
 from road_test.web.oauth import (CALLBACK_PATH, REFUSED, UNAVAILABLE_LOGIN, LoginFailure, OAuthClient, StudentGrant,
                                  TeacherGrant)
-from road_test.web.student_check import DEFAULT_URL, UNAVAILABLE, Identity, Refusal, StudentCheck, read_answer
+from road_test.web.router_client import DEFAULT_URL, UNAVAILABLE, Refusal
+from road_test.web.student_check import Identity, StudentCheck, read_answer
 from road_test.web.teacher_classes import ManagedClasses, TeacherClasses
 from road_test.web.teacher_classes import read_answer as read_classes
 
@@ -25,7 +26,8 @@ DEV_SITTING_SECONDS = 3 * 3600  # 假的 router 的一堂課
 DEV_STUDENT = Identity(student_id=1234, class_id=56, class_session_id=789, display_name="本機學生")
 DEV_TEACHER = TeacherGrant(42, "本機老師")
 _DEV_TEACHERS = {42: {"accepted": True, "user_id": 42, "is_admin": False, "classes": [{"id": 56, "name": "本機班級"}]}}
-# 假的 router 被問到不認得的學生時的回答（訊息跟 router 的一樣）
+# 假的 router 被問到不認得的學生時的回答。跟 router 的一字不差：router 的 Student Check 對 invalid 和 disabled
+# 都回 AuthenticationError 的訊息（router 的 key_check_use_case.py 的 REFUSAL_NOTICES）
 NOT_A_STUDENT = {"accepted": False, "reason": "invalid", "message": "無效的 API 金鑰"}
 
 
@@ -35,8 +37,8 @@ def student_answer(student: Identity) -> dict:
             "class_session_id": student.class_session_id, "display_name": student.display_name}
 
 
-def seat_of(student: Identity) -> tuple[int, int]:
-    """Student Check 問的是哪個學生在哪一堂課。"""
+def student_session_key(student: Identity) -> tuple[int, int]:
+    """Student Check 的索引：哪個學生在哪一堂課，(student_id, class_session_id)。FakeRouter 的 answers 和 down 用它。"""
     return student.student_id, student.class_session_id
 
 
@@ -119,10 +121,10 @@ class FakeRouter:
         self._codes: dict[str, str] = {}  # 授權碼 → code_challenge
 
     def check_student(self, student_id: int, class_session_id: int) -> Identity | Refusal:
-        seat = (student_id, class_session_id)
-        if seat in self._down:
+        key = (student_id, class_session_id)
+        if key in self._down:
             return UNAVAILABLE
-        return read_answer(self._answers.get(seat, NOT_A_STUDENT))
+        return read_answer(self._answers.get(key, NOT_A_STUDENT))
 
     def student_login_url(self, state: str, code_challenge: str) -> str:
         code = secrets.token_urlsafe(16)
@@ -172,4 +174,4 @@ def router_from_env(env: Mapping[str, str], *, teacher_classes_clock: Callable[[
         raise SystemExit(f"環境變數 ROAD_TEST_ROUTER 要是 real 或 fake，現在是「{choice}」。")
     if env.get("FLY_APP_NAME"):
         raise SystemExit("環境變數 ROAD_TEST_ROUTER=fake 不能用在正式環境，網站拒絕啟動。")
-    return FakeRouter({seat_of(DEV_STUDENT): student_answer(DEV_STUDENT)})
+    return FakeRouter({student_session_key(DEV_STUDENT): student_answer(DEV_STUDENT)})

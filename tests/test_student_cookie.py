@@ -1,7 +1,7 @@
 """學生用登入的學生 cookie 選組、交件、看結果（road-test ADR 0003、0004）：只看 HTTP、狀態碼和 cookie。"""
 import pytest
 
-from road_test.web.router import FakeRouter, seat_of
+from road_test.web.router import FakeRouter, student_session_key
 
 from conftest import (CLASSMATE, DOWN_STUDENT, ENDED_STUDENT, STUDENT, TEACHER_KEY, accepted, as_student, bearer,
                       fake_router, model, router_answers, run_queue, signed_in)
@@ -81,7 +81,7 @@ def test_the_display_name_follows_the_router_and_identity_stays_the_student_id(o
     group = add_group_as_teacher(client)
     join(client, group)
 
-    answers[seat_of(STUDENT)] = {**answers[seat_of(STUDENT)], "display_name": "王小明"}
+    answers[student_session_key(STUDENT)] = {**answers[student_session_key(STUDENT)], "display_name": "王小明"}
     me = client.get("/api/student", headers=as_student(STUDENT)).json()
 
     assert me["member"]["display_name"] == "王小明"
@@ -96,15 +96,15 @@ def add_group_as_teacher(client) -> int:
 
 def test_a_router_without_display_names_does_not_erase_the_name_or_block_joining(open_site) -> None:
     answer = {k: v for k, v in accepted(STUDENT).items() if k != "display_name"}
-    answers = {**router_answers(), seat_of(STUDENT): answer}
+    answers = {**router_answers(), student_session_key(STUDENT): answer}
     client = open_site(router=FakeRouter(answers))
     group = add_group_as_teacher(client)
 
     assert join(client, group).json()["display_name"] == "學生 1234"
 
-    answers[seat_of(STUDENT)] = {**answer, "display_name": "小明"}
+    answers[student_session_key(STUDENT)] = {**answer, "display_name": "小明"}
     assert client.get("/api/student", headers=as_student(STUDENT)).json()["member"]["display_name"] == "小明"
-    answers[seat_of(STUDENT)] = answer
+    answers[student_session_key(STUDENT)] = answer
     assert client.get("/api/student", headers=as_student(STUDENT)).json()["member"]["display_name"] == "小明"
 
 
@@ -214,7 +214,7 @@ def test_after_the_teacher_ends_the_class_or_disables_the_student_access_stops_w
     me = as_student(STUDENT)
     assert client.get("/api/student", headers=me).status_code == 200
 
-    answers[seat_of(STUDENT)] = {"accepted": False, "reason": reason, "message": message}
+    answers[student_session_key(STUDENT)] = {"accepted": False, "reason": reason, "message": message}
     clock.now += 59
     assert client.get("/api/student", headers=me).status_code == 200, "通過的結果留 60 秒"
 
@@ -232,7 +232,7 @@ def test_when_the_router_goes_down_after_a_minute_the_student_stays_signed_in_an
     me = as_student(STUDENT)
     assert client.get("/api/student", headers=me).status_code == 200
 
-    answers[seat_of(STUDENT)] = None  # 假的 HTTP 層把 None 當成回應不符合合約
+    answers[student_session_key(STUDENT)] = None  # 假的 HTTP 層把 None 當成回應不符合合約
     clock.now += 61
     response, page = client.get("/api/student", headers=me), client.get("/brief", headers=me)
 

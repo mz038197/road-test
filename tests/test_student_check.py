@@ -13,7 +13,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from road_test.web.student_check import Identity, Refusal, StudentCheck
+from road_test.web.router_client import Refusal
+from road_test.web.student_check import Identity, StudentCheck
 
 CONTRACTS = Path(__file__).parent / "contracts" / "student-check"
 CREDENTIAL = "road-test-credential"
@@ -67,7 +68,7 @@ def test_an_accepted_student_comes_back_with_the_class_and_the_display_name() ->
 
 @pytest.mark.parametrize("reason, message", [
     ("invalid", "無效的 API 金鑰"),
-    ("disabled", "此學生已被老師停用"),
+    ("disabled", "無效的 API 金鑰"),  # router 對停用的學生回的訊息跟 invalid 一樣
     ("expired", "API 金鑰已過期，請至 Portal 重新取得邀請碼"),
     ("not_started", "課堂尚未開始，請在開始時間後再使用"),
 ])
@@ -134,6 +135,19 @@ def assert_unavailable_with_one_error(answer, caplog) -> None:
 ])
 def test_router_errors_count_as_unavailable(status: int, body: dict, caplog) -> None:
     assert_unavailable_with_one_error(student_check(FakeRouter(body, status=status)).check(1234, 789), caplog)
+
+
+@pytest.mark.parametrize("status, body, cause", [
+    (401, contract("unauthorized"), "VCR_SERVICE_CREDENTIAL"),
+    (400, contract("bad-request"), "road-test 送出的請求"),
+])
+def test_a_road_test_misconfiguration_looks_like_an_outage_but_names_the_cause(status, body, cause, caplog) -> None:
+    answer = student_check(FakeRouter(body, status=status)).check(1234, 789)
+
+    assert answer == UNAVAILABLE, "學生看到的跟 router 故障一樣：不登出"
+    sent = errors(caplog)
+    assert len(sent) == 1
+    assert cause in sent[0].getMessage(), "Signal 要說是 road-test 設錯，不只是 HTTP 代碼"
 
 
 @pytest.mark.parametrize("body", [

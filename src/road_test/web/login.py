@@ -23,7 +23,8 @@ from fastapi.responses import RedirectResponse, Response
 
 from road_test.web.oauth import LoginFailure, StudentGrant, TeacherGrant
 from road_test.web.router import Router
-from road_test.web.student_check import UNAVAILABLE_REASON, Identity, Refusal
+from road_test.web.router_client import UNAVAILABLE_REASON, Refusal
+from road_test.web.student_check import Identity
 
 OLD_CLASSROOM_COOKIE = "road_test_classroom"  # ADR 0003 的課堂金鑰 cookie，只剩刪掉它
 STUDENT_COOKIE = "road_test_student"
@@ -86,7 +87,8 @@ def clear_student_cookie(response: Response) -> None:
     response.delete_cookie(STUDENT_COOKIE, path="/", **_COOKIE_FLAGS)
 
 
-def clear_old_cookie(response: Response) -> None:
+def clear_old_classroom_cookie(response: Response) -> None:
+    """刪掉 ADR 0003 留下的舊課堂金鑰 cookie（road_test_classroom）。它不算登入，也不拿去換新的 cookie。"""
     response.delete_cookie(OLD_CLASSROOM_COOKIE, path="/", **_COOKIE_FLAGS)
 
 
@@ -156,11 +158,6 @@ class StudentCookie:
         if payload is None or "expires" not in payload or self._clock() >= payload["expires"]:
             return None
         return StudentSession(payload["student_id"], payload["class_id"], payload["class_session_id"])
-
-    def identify(self, request: Request, router: Router) -> Identity | Refusal | None:
-        """cookie 裡的學生現在是誰：沒登入是 None，Student Check 不收或連不上是 Refusal。"""
-        session = self.read(request)
-        return router.check_student(session.student_id, session.class_session_id) if session else None
 
 
 @dataclass(frozen=True)
