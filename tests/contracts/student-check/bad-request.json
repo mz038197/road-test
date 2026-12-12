@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "invalid_student_check_body",
+    "message": "The body must be a JSON object with an integer \"student_id\" and an integer \"class_session_id\"."
+  }
+}
