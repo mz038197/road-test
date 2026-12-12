@@ -9,8 +9,7 @@ from road_test.web.app import RoadTest, create_app
 from road_test.web.oauth import TeacherGrant
 from road_test.web.router import FakeRouter
 
-from conftest import (ALL_CLASSES, STUDENT, FRAME_COUNT, OTHER_CLASS_STUDENT, TEACHER_KEY, FakeDetector, as_student,
-                      bearer, model, router_answers, run_queue, teacher_contract)
+from conftest import (ALL_CLASSES, STUDENT, FRAME_COUNT, OTHER_CLASS_STUDENT, TEACHER_KEY, FakeDetector, bearer, model, router_answers, run_queue, teacher_contract)
 
 TWELVE_HOURS = 12 * 3600
 SECRET = "teacher-cookie-secret-for-this-test"

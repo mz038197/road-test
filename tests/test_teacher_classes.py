@@ -6,7 +6,7 @@ import logging
 
 import pytest
 
-from conftest import ADMIN_KEY, STUDENT, DOWN_STUDENT, NO_CLASS_KEY, TEACHER_KEY, as_student, bearer, signed_in
+from conftest import ADMIN_KEY, STUDENT, DOWN_STUDENT, NO_CLASS_KEY, TEACHER_KEY, as_student, signed_in
 
 
 def test_without_a_teacher_cookie_the_teacher_api_is_refused(client) -> None:
