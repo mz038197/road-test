@@ -28,7 +28,7 @@ from road_test.detector import CLASSES, Detector, ModelRejected
 from road_test.web.login import (ADMIN_PATH, ATTEMPT_NOTICES, NOTICE_HEADER, NOTICES, OLD_CLASSROOM_COOKIE,
                                  StudentCookie, TeacherCookie, TeacherSession, back_home, clear_marker,
                                  clear_old_classroom_cookie, clear_student_cookie, has_marker, login_routes, require_student)
-from road_test.web.origin import OriginCheck
+from road_test.web.origin import OriginCheck, refused_origin
 from road_test.web.router import Router
 from road_test.web.router_client import UNAVAILABLE_REASON, Refusal
 from road_test.web.student_check import Identity
@@ -135,6 +135,15 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
     app.state.store = store
     app.add_middleware(UploadLimit, max_bytes=max_upload_bytes)
     app.state.worker = worker
+    origin_check = OriginCheck(public_url)
+
+    # 先登記的 middleware 在裡層：Origin 檢查在 CSP 裡面（被拒的回應也有 CSP），在大小上限外面（不讀本文就拒絕）
+    @app.middleware("http")
+    async def refuse_writes_from_other_sites(request: Request, call_next):
+        # VC-170：老師、學生的寫入和登出都要從網站自己的頁面送出（SameSite=Lax 擋不住別的 *.vanscoding.com）
+        if not origin_check.allows(request):
+            return refused_origin()
+        return await call_next(request)
 
     @app.middleware("http")
     async def content_security_policy(request: Request, call_next):
@@ -150,15 +159,6 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         if OLD_CLASSROOM_COOKIE in request.cookies:
             clear_old_classroom_cookie(response)
         return response
-
-    origin_check = OriginCheck(public_url)
-
-    @app.middleware("http")
-    async def refuse_writes_from_other_sites(request: Request, call_next):
-        # VC-170：老師、學生的寫入和登出都要從網站自己的頁面送出（SameSite=Lax 擋不住別的 *.vanscoding.com）
-        if not origin_check.allows(request):
-            return origin_check.refuse()
-        return await call_next(request)
 
     @app.exception_handler(Exception)
     async def unexpected(request: Request, exc: Exception):

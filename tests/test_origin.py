@@ -5,7 +5,8 @@ cookie 是 SameSite=Lax，別的 *.vanscoding.com 頁面送來的請求也會帶
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import CLASS_ID, FRAME_COUNT, SITE, STUDENT, TEACHER_KEY, as_student, seat, signed_in
+from conftest import (CLASS_ID, FRAME_COUNT, SITE, STUDENT, TEACHER_KEY, as_group, as_student, model, records, seat,
+                      signed_in)
 
 OTHER_SITE = "https://quiz.vanscoding.com"
 
@@ -124,3 +125,17 @@ def test_local_development_with_the_fake_router_takes_the_request_origin(built):
     site = built(ROAD_TEST_ROUTER="fake")
     assert signs_out_from(site, SITE)
     assert not signs_out_from(site, "https://lukao.vanscoding.com")
+
+
+def test_a_refused_write_still_has_the_content_security_policy(client):
+    response = client.post("/auth/logout", headers={"Origin": OTHER_SITE}, follow_redirects=False)
+    assert response.status_code == 403
+    assert "Content-Security-Policy" in response.headers
+
+
+def test_a_model_upload_from_another_site_is_refused(client):
+    seat(client)
+    response = client.post("/api/submissions", data={"kind": "mock"}, headers={**as_group("01"), "Origin": OTHER_SITE},
+                           files={"model": ("best.onnx", model(), "application/octet-stream")})
+    assert response.status_code == 403
+    assert records(client, "01") == []

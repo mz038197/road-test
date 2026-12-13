@@ -3,7 +3,8 @@
   VCR_URL                  router 的網址，見 router_client.py
   VCR_OAUTH_CLIENT_ID      在 router 登記的 client id，預設 road-test
   VCR_OAUTH_CLIENT_SECRET  client secret（Fly secret，不進 git）
-  ROAD_TEST_PUBLIC_URL     路考網站的公開網址，預設 https://lukao.vanscoding.com；callback 要跟 router 登記的一樣
+  ROAD_TEST_PUBLIC_URL     路考網站的公開網址，預設 https://lukao.vanscoding.com；callback 要跟 router 登記的一樣。
+                           寫入請求的 Origin 也要等於它的 origin（見 origin.py）
 
 學生走 `openid student`、老師走 `openid teacher`：router 只回 ID token，不回金鑰，也不回 refresh token。
 """
@@ -28,9 +29,14 @@ JWKS_RETRY_SECONDS = 60
 log = logging.getLogger(__name__)  # road_test 底下的 ERROR 會送到 vans-signals（signals.py）
 
 
+def configured_public_url(env: Mapping[str, str]) -> str | None:
+    """環境變數 ROAD_TEST_PUBLIC_URL；沒設定是 None。"""
+    return (env.get("ROAD_TEST_PUBLIC_URL") or "").strip() or None
+
+
 def public_url_from_env(env: Mapping[str, str]) -> str:
-    """路考網站的公開網址（ROAD_TEST_PUBLIC_URL）：OAuth callback 和寫入請求的 Origin 檢查都用它。"""
-    return (env.get("ROAD_TEST_PUBLIC_URL") or "").strip() or DEFAULT_PUBLIC_URL
+    """路考網站的公開網址：OAuth callback 和寫入請求的 Origin 檢查都用它。沒設定就用預設的正式網址。"""
+    return configured_public_url(env) or DEFAULT_PUBLIC_URL
 
 
 @dataclass(frozen=True)

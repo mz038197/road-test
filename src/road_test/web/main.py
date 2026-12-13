@@ -23,8 +23,8 @@ from road_test.web import settings
 from road_test.web.app import RoadTest, create_app
 from road_test.web.idle import IdleExit
 from road_test.web.login import COOKIE_SECRET_ENV, required_secret
-from road_test.web.oauth import public_url_from_env
-from road_test.web.router import FakeRouter, router_from_env
+from road_test.web.oauth import configured_public_url, public_url_from_env
+from road_test.web.router import FakeRouter, Router, router_from_env
 from road_test.web.signals import start_signal_forwarding
 
 
@@ -52,11 +52,11 @@ def build_app(config: settings.Settings | None = None):
                       cookie_secret=cookie_secret, public_url=site_public_url(router))
 
 
-def site_public_url(router) -> str | None:
+def site_public_url(router: Router) -> str | None:
     """寫入請求的 Origin 要對的網址（見 origin.py）。本機用假的 router 又沒設 ROAD_TEST_PUBLIC_URL 時是 None，
     也就是請求自己的網址（http://127.0.0.1:8000 之類），不是預設的正式網址。"""
-    if isinstance(router, FakeRouter) and not (os.environ.get("ROAD_TEST_PUBLIC_URL") or "").strip():
-        return None
+    if isinstance(router, FakeRouter):
+        return configured_public_url(os.environ)
     return public_url_from_env(os.environ)
 
 

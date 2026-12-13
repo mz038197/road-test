@@ -4,7 +4,8 @@
 
   ROAD_TEST_ROUTER  real（預設）或 fake。fake 只能在本機用：在 Fly 上（有 FLY_APP_NAME）會拒絕啟動
   VCR_URL、VCR_SERVICE_CREDENTIAL  真的 router，見 router_client.py
-  VCR_OAUTH_CLIENT_ID、VCR_OAUTH_CLIENT_SECRET、ROAD_TEST_PUBLIC_URL  登入，見 oauth.py
+  VCR_OAUTH_CLIENT_ID、VCR_OAUTH_CLIENT_SECRET、ROAD_TEST_PUBLIC_URL  登入，見 oauth.py（ROAD_TEST_PUBLIC_URL
+                    也決定寫入請求的 Origin 檢查，見 origin.py）
 """
 import base64
 import hashlib
