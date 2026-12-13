@@ -28,6 +28,7 @@ from road_test.detector import CLASSES, Detector, ModelRejected
 from road_test.web.login import (ADMIN_PATH, ATTEMPT_NOTICES, NOTICE_HEADER, NOTICES, OLD_CLASSROOM_COOKIE,
                                  StudentCookie, TeacherCookie, TeacherSession, back_home, clear_marker,
                                  clear_old_classroom_cookie, clear_student_cookie, has_marker, login_routes, require_student)
+from road_test.web.origin import OriginCheck
 from road_test.web.router import Router
 from road_test.web.router_client import UNAVAILABLE_REASON, Refusal
 from road_test.web.student_check import Identity
@@ -105,7 +106,7 @@ def _video_key(data_dir: Path) -> bytes:
 def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_tests: dict[str, RoadTest], *,
                workers: int, router: Router, fill_chunk: int = 500, student_dir: Path | None = None,
                clock: Callable[[], float] = time.time, cookie_secret: str | None = None,
-               max_upload_bytes: int = DEFAULT_MAX_UPLOAD_MB * 1_000_000) -> FastAPI:
+               max_upload_bytes: int = DEFAULT_MAX_UPLOAD_MB * 1_000_000, public_url: str | None = None) -> FastAPI:
     """data_dir：路考資料夾；load_detector：讀模型檔的函式（讀不進來要丟 ModelRejected）；
     road_tests：{"mock": RoadTest, "final": RoadTest}；workers：背景 worker 數（main 用 settings.from_env 的預設），0 就不開（測試自己跑 run_until_idle）；
     student_dir：發給學生的訓練程式（預設 paths.student_dir()）；clock：現在幾秒（測試換成假時鐘）；
@@ -113,6 +114,8 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
     router：router 介面，跟 router 打交道的事都經過它（見 router.py；main 依環境選，測試接假的 router）；
     cookie_secret：老師、學生和登入途中 cookie 共用的簽章密語（ROAD_TEST_TEACHER_COOKIE_SECRET，正式環境由 main
     要求一定要有）；沒給就每次啟動隨機產生（本機開發），重啟後老師和學生要重新登入。
+    public_url：網站的公開網址（ROAD_TEST_PUBLIC_URL），寫入請求的 Origin 要等於它的 origin（見 origin.py）；
+    沒給就用請求自己的網址（本機開發和測試）。
     """
     signing_secret = (cookie_secret or secrets.token_hex(32)).encode()
     teacher_cookie = TeacherCookie(signing_secret, clock)
@@ -147,6 +150,15 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         if OLD_CLASSROOM_COOKIE in request.cookies:
             clear_old_classroom_cookie(response)
         return response
+
+    origin_check = OriginCheck(public_url)
+
+    @app.middleware("http")
+    async def refuse_writes_from_other_sites(request: Request, call_next):
+        # VC-170：老師、學生的寫入和登出都要從網站自己的頁面送出（SameSite=Lax 擋不住別的 *.vanscoding.com）
+        if not origin_check.allows(request):
+            return origin_check.refuse()
+        return await call_next(request)
 
     @app.exception_handler(Exception)
     async def unexpected(request: Request, exc: Exception):

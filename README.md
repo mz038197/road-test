@@ -71,6 +71,8 @@ uv run road-test-site --host 0.0.0.0 --port 8080
 
 `VCR_OAUTH_CLIENT_ID`（預設 `road-test`）、`VCR_OAUTH_CLIENT_SECRET`、`ROAD_TEST_PUBLIC_URL`（預設 `https://lukao.vanscoding.com`，callback 是它加 `/auth/callback`，要跟 router 登記的一樣）：學生（`openid student`）和老師（`openid teacher`）經 router 的 OAuth 登入。`ROAD_TEST_TEACHER_COOKIE_SECRET`：唯一一把 cookie 簽章密語，老師 cookie、學生 cookie 和登入途中那張 cookie 各從它導出自己的簽章密鑰，換掉它所有老師和學生都要重新登入，正在登入的人也要重按一次。**正式環境沒設定時網站拒絕啟動**，部署前要先 `flyctl secrets set`。secret 都放 Fly secrets，不進 git。本機設 `ROAD_TEST_ROUTER=fake` 時按「登入」就直接登入成 56 班的學生，開 `/admin` 就直接登入成 56 班的老師。
 
+Origin 檢查（VC-170）：不是 GET 的請求（老師和學生的寫入、`POST /auth/logout`），`Origin` 標頭一定要等於 `ROAD_TEST_PUBLIC_URL` 的 origin，不然回 403。沒有 `Origin` 標頭也回 403。cookie 是 SameSite=Lax，別的 `*.vanscoding.com` 頁面送出的請求也會帶 cookie，所以要這個檢查。本機設 `ROAD_TEST_ROUTER=fake` 又沒設 `ROAD_TEST_PUBLIC_URL` 時，Origin 要等於請求自己的網址（例如 `http://127.0.0.1:8000`）。用 curl 送寫入請求時，要自己加 `-H "Origin: <網站的 origin>"`。
+
 `VANS_SIGNALS_URL`、`VANS_SIGNALS_TOKEN`：網站的 ERROR 記錄（交件偵測失敗、請求裡沒想到的錯）送到 vans-signals，Slack 上 Source 是 `road-test`（Fly 上放 secrets）。兩個都設定才送，本機不用設定。送的時候不等、約 2 秒逾時、不重送，送失敗不影響使用者。見 `docs/adr/0002-errors-go-to-vans-signals.md`。
 
 ### 後台 `/admin`

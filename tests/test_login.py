@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from road_test.web.app import RoadTest, create_app
 from road_test.web.router import FakeRouter, student_session_key
 
+from conftest import SAME_SITE, SITE
 from conftest import (DOWN_STUDENT, ENDED_STUDENT, FRAME_COUNT, STUDENT, TEACHER_KEY, FakeDetector, router_answers,
                       signed_in)
 
@@ -43,7 +44,7 @@ def site(data_dir, fake, clock):
     app = create_app(data_dir, load_detector=FakeDetector, workers=0, router=fake, clock=clock,
                      road_tests={"mock": RoadTest("mock", "Mini", FRAME_COUNT),
                                  "final": RoadTest("final", "Mini", FRAME_COUNT)})
-    with TestClient(app, base_url="https://testserver", follow_redirects=False) as client:
+    with TestClient(app, base_url=SITE, headers=SAME_SITE, follow_redirects=False) as client:
         yield client
 
 

@@ -28,6 +28,11 @@ JWKS_RETRY_SECONDS = 60
 log = logging.getLogger(__name__)  # road_test 底下的 ERROR 會送到 vans-signals（signals.py）
 
 
+def public_url_from_env(env: Mapping[str, str]) -> str:
+    """路考網站的公開網址（ROAD_TEST_PUBLIC_URL）：OAuth callback 和寫入請求的 Origin 檢查都用它。"""
+    return (env.get("ROAD_TEST_PUBLIC_URL") or "").strip() or DEFAULT_PUBLIC_URL
+
+
 @dataclass(frozen=True)
 class StudentGrant:
     """驗過的 Student ID Token 說的學生：router 的學生 id、班級、課堂，和 ID token 的 exp（這堂課結束的時間）。"""
@@ -75,7 +80,7 @@ class OAuthClient:
             return (env.get(name) or "").strip() or default
 
         return cls(setting("VCR_URL", DEFAULT_URL), setting("VCR_OAUTH_CLIENT_ID", DEFAULT_CLIENT_ID),
-                   setting("VCR_OAUTH_CLIENT_SECRET"), setting("ROAD_TEST_PUBLIC_URL", DEFAULT_PUBLIC_URL),
+                   setting("VCR_OAUTH_CLIENT_SECRET"), public_url_from_env(env),
                    transport=transport)
 
     def _login_url(self, scope: str, state: str, code_challenge: str) -> str:

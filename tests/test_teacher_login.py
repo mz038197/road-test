@@ -9,6 +9,7 @@ from road_test.web.app import RoadTest, create_app
 from road_test.web.oauth import TeacherGrant
 from road_test.web.router import FakeRouter
 
+from conftest import SAME_SITE, SITE
 from conftest import (ALL_CLASSES, STUDENT, FRAME_COUNT, OTHER_CLASS_STUDENT, TEACHER_KEY, FakeDetector, bearer, model, router_answers, run_queue, teacher_contract)
 
 TWELVE_HOURS = 12 * 3600
@@ -45,7 +46,7 @@ def open_site(data_dir, fake, clock, secret: str = SECRET) -> TestClient:
                      cookie_secret=secret,
                      road_tests={"mock": RoadTest("mock", "Mini", FRAME_COUNT),
                                  "final": RoadTest("final", "Mini", FRAME_COUNT)})
-    return TestClient(app, base_url="https://testserver", follow_redirects=False)
+    return TestClient(app, base_url=SITE, headers=SAME_SITE, follow_redirects=False)
 
 
 @pytest.fixture
@@ -160,7 +161,7 @@ def test_a_login_cookie_cannot_be_used_as_a_teacher_cookie(data_dir, fake, clock
     app = create_app(data_dir, load_detector=FakeDetector, workers=0, router=fake, clock=clock,
                      cookie_secret=SECRET,
                      road_tests={"mock": RoadTest("mock", "Mini", FRAME_COUNT)})
-    with TestClient(app, base_url="https://testserver", follow_redirects=False) as client:
+    with TestClient(app, base_url=SITE, headers=SAME_SITE, follow_redirects=False) as client:
         pending = set_cookie(client.get("/auth/teacher/login"), "road_test_login").split(";")[0].split("=", 1)[1]
         client.cookies.clear()
 
