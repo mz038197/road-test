@@ -131,6 +131,10 @@ def bearer(key) -> dict:
     return {"Authorization": f"Bearer {key}"}
 
 
+# 測試站的網址。瀏覽器從網站自己的頁面送出 POST、PUT 時會帶 Origin，測試的用戶端也一律帶上（VC-170）
+SITE = "https://testserver"
+SAME_SITE = {"Origin": SITE}
+
 # 測試站共用的 cookie 簽章密語；老師和學生的 cookie 都是走一次真的登入流程拿到的（見 cookie_jar）
 TEACHER_COOKIE_SECRET = "teacher-cookie-secret-for-tests"
 TEACHER_USERS = {TEACHER_KEY: TEACHER_ID, ADMIN_KEY: ADMIN_ID, NO_CLASS_KEY: NO_CLASS_ID}
@@ -148,7 +152,7 @@ def cookie_jar(tmp_path_factory):
     app = create_app(data, load_detector=FakeDetector, workers=0, router=router,
                      cookie_secret=TEACHER_COOKIE_SECRET,
                      road_tests={"mock": RoadTest("mock", "Mini", FRAME_COUNT)})
-    with TestClient(app, base_url="https://testserver", follow_redirects=False) as c:
+    with TestClient(app, base_url=SITE, headers=SAME_SITE, follow_redirects=False) as c:
         _login.update(router=router, client=c)
         for user_id in TEACHER_USERS.values():
             router.teacher_login_as = TeacherGrant(user_id, "測試老師")
@@ -194,7 +198,7 @@ def open_site(data_dir: Path):
         app = create_app(data_dir, load_detector=FakeDetector,
                          road_tests={"mock": RoadTest("mock", "Mini", FRAME_COUNT),
                                      "final": RoadTest("final", "Mini", FRAME_COUNT)}, workers=0, **options)
-        c = TestClient(app, base_url="https://testserver")  # 登入的 cookie 是 Secure，只在 https 送出
+        c = TestClient(app, base_url=SITE, headers=SAME_SITE)  # 登入的 cookie 是 Secure，只在 https 送出
         c.__enter__()
         opened.append(c)
         return c

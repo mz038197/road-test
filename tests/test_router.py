@@ -10,6 +10,7 @@ from road_test.web.app import RoadTest, create_app
 from road_test.web.router import DEV_STUDENT, DEV_TEACHER, FakeRouter, router_from_env, student_session_key
 from road_test.web.router_client import Refusal
 
+from conftest import SAME_SITE, SITE
 from conftest import (ENDED_STUDENT, FRAME_COUNT, STUDENT, TEACHER_COOKIE_SECRET, FakeDetector, accepted, as_student,
                       contract)
 
@@ -21,7 +22,7 @@ def site(data_dir, router) -> TestClient:
                      cookie_secret=TEACHER_COOKIE_SECRET,
                      road_tests={"mock": RoadTest("mock", "Mini", FRAME_COUNT),
                                  "final": RoadTest("final", "Mini", FRAME_COUNT)})
-    return TestClient(app, base_url="https://testserver")
+    return TestClient(app, base_url=SITE, headers=SAME_SITE)
 
 
 def test_a_student_gets_in_through_the_router_passed_to_create_app(data_dir) -> None:

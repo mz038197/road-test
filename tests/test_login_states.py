@@ -14,6 +14,7 @@ from road_test.web.login import _seal
 from road_test.web.oauth import TeacherGrant
 from road_test.web.router import FakeRouter, student_session_key
 
+from conftest import SAME_SITE, SITE
 from conftest import STUDENT, DOWN_STUDENT, ENDED_STUDENT, FRAME_COUNT, FakeDetector, model, router_answers, run_queue, teacher_contract
 
 SITTING = 5400
@@ -42,7 +43,7 @@ def site(data_dir, fake):
                      cookie_secret=TEACHER_SECRET,
                      road_tests={"mock": RoadTest("mock", "Mini", FRAME_COUNT),
                                  "final": RoadTest("final", "Mini", FRAME_COUNT)})
-    with TestClient(app, base_url="https://testserver", follow_redirects=False) as client:
+    with TestClient(app, base_url=SITE, headers=SAME_SITE, follow_redirects=False) as client:
         yield client
 
 

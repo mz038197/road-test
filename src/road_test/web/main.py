@@ -6,7 +6,8 @@
   VANS_SIGNALS_URL、VANS_SIGNALS_TOKEN  錯誤送到 vans-signals（兩個都設定才送，見 signals.py）
   VCR_URL、VCR_SERVICE_CREDENTIAL  router 的 Student Check 和 teacher-classes（見 router_client.py）
   ROAD_TEST_ROUTER        real（預設）或 fake（本機開發用，正式環境拒絕啟動，見 router.py）
-  VCR_OAUTH_CLIENT_ID、VCR_OAUTH_CLIENT_SECRET、ROAD_TEST_PUBLIC_URL  登入（見 oauth.py）
+  VCR_OAUTH_CLIENT_ID、VCR_OAUTH_CLIENT_SECRET、ROAD_TEST_PUBLIC_URL  登入（見 oauth.py）；
+                          寫入請求的 Origin 也要等於 ROAD_TEST_PUBLIC_URL 的 origin（見 origin.py）
   ROAD_TEST_TEACHER_COOKIE_SECRET  老師、學生和登入途中 cookie 共用的簽章密語（Fly secret，正式環境沒設就拒絕啟動）
 """
 import argparse
@@ -22,7 +23,8 @@ from road_test.web import settings
 from road_test.web.app import RoadTest, create_app
 from road_test.web.idle import IdleExit
 from road_test.web.login import COOKIE_SECRET_ENV, required_secret
-from road_test.web.router import router_from_env
+from road_test.web.oauth import configured_public_url, public_url_from_env
+from road_test.web.router import FakeRouter, Router, router_from_env
 from road_test.web.signals import start_signal_forwarding
 
 
@@ -47,7 +49,15 @@ def build_app(config: settings.Settings | None = None):
                   for kind, seq in SEQUENCES.items()}
     return create_app(paths.data_dir(), partial(OnnxDetector, threads=config.threads), road_tests,
                       workers=config.workers, max_upload_bytes=config.max_upload_bytes, router=router,
-                      cookie_secret=cookie_secret)
+                      cookie_secret=cookie_secret, public_url=site_public_url(router))
+
+
+def site_public_url(router: Router) -> str | None:
+    """寫入請求的 Origin 要對的網址（見 origin.py）。本機用假的 router 又沒設 ROAD_TEST_PUBLIC_URL 時是 None，
+    也就是請求自己的網址（http://127.0.0.1:8000 之類），不是預設的正式網址。"""
+    if isinstance(router, FakeRouter):
+        return configured_public_url(os.environ)
+    return public_url_from_env(os.environ)
 
 
 def main(argv: list[str] | None = None) -> None:

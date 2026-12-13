@@ -6,6 +6,7 @@
 from fastapi.testclient import TestClient
 
 from road_test.web.idle import IdleExit
+from conftest import SAME_SITE, SITE
 from conftest import run_queue, submit
 
 
@@ -20,7 +21,7 @@ class Clock:
 def wrap(client: TestClient, clock: Clock, minutes: float = 5) -> tuple[IdleExit, TestClient]:
     app = client.app
     guard = IdleExit(app, busy=app.state.store.busy, minutes=minutes, clock=clock)
-    return guard, TestClient(guard)
+    return guard, TestClient(guard, base_url=SITE, headers=SAME_SITE)
 
 
 def test_site_is_idle_only_after_the_idle_time_with_no_requests(client: TestClient) -> None:
