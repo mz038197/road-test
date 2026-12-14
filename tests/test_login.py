@@ -93,8 +93,8 @@ def test_signing_in_stores_only_the_student_identity_in_a_locked_down_cookie_and
     cookie = set_cookie(response, "road_test_student")
     lowered = cookie.lower()
     assert "httponly" in lowered and "secure" in lowered and "samesite=lax" in lowered and "path=/" in lowered
-    assert f"max-age={SITTING}" in lowered, "有效到 ID token 的 exp，也就是這堂課結束"
-    assert cookie_payload(cookie) == {"student_id": 1234, "class_id": 56, "class_session_id": 789,
+    assert "max-age" not in lowered, "關瀏覽器就沒了；簽章裡的到期仍是這堂課結束（router ADR 0114）"
+    assert cookie_payload(cookie) == {"student_id": 1234, "class_id": 56, "class_session_id": 789, "sid": 9001,
                                       "expires": int(clock.now) + SITTING}, "不存金鑰，也不存顯示名稱"
     assert not set_cookie(response, "road_test_classroom"), "不再發課堂金鑰的 cookie"
     assert site.get("/brief").status_code == 200

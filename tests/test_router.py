@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from road_test.web import main
 from road_test.web.app import RoadTest, create_app
-from road_test.web.router import DEV_STUDENT, DEV_TEACHER, FakeRouter, router_from_env, student_session_key
+from road_test.web.router import DEV_SID, DEV_STUDENT, DEV_TEACHER, FakeRouter, router_from_env, student_session_key
 from road_test.web.router_client import Refusal
 
 from conftest import SAME_SITE, SITE
@@ -56,13 +56,13 @@ def test_the_real_router_is_the_default_and_answers_through_student_check() -> N
 
     router = router_from_env({"VCR_URL": "https://staging.test", "VCR_SERVICE_CREDENTIAL": "secret"},
                              transport=httpx.MockTransport(http))
-    who = router.check_student(1234, 789)
+    who = router.check_student(1234, 789, 9001)
 
     assert (who.student_id, who.display_name) == (1234, "07王小明")
     assert str(asked[0].url) == "https://staging.test/internal/student-check"
     assert asked[0].headers["Authorization"] == "Bearer secret"
-    assert json.loads(asked[0].content) == {"student_id": 1234, "class_session_id": 789}
-    router.check_student(1234, 789)
+    assert json.loads(asked[0].content) == {"student_id": 1234, "class_session_id": 789, "sid": 9001}
+    router.check_student(1234, 789, 9001)
     assert len(asked) == 1, "通過的結果留 60 秒"
 
 
@@ -74,7 +74,7 @@ def test_the_real_router_never_calls_key_check() -> None:
         return httpx.Response(200, json=contract("accepted"))
 
     router = router_from_env({}, transport=httpx.MockTransport(http))
-    router.check_student(1234, 789)
+    router.check_student(1234, 789, 9001)
 
     assert "/internal/key-check" not in asked and not hasattr(router, "check_key")
 
@@ -82,11 +82,12 @@ def test_the_real_router_never_calls_key_check() -> None:
 def test_local_development_can_use_the_fake_router_with_a_student_and_a_teacher(data_dir) -> None:
     router = router_from_env({"ROAD_TEST_ROUTER": "fake"})
 
-    student, classes = router.check_student(*student_session_key(DEV_STUDENT)), router.teacher_classes(DEV_TEACHER.user_id)
+    student = router.check_student(*student_session_key(DEV_STUDENT), DEV_SID)
+    classes = router.teacher_classes(DEV_TEACHER.user_id, DEV_SID)
 
     assert (student.student_id, student.class_id, student.display_name) == (1234, 56, "本機學生")
     assert [c.id for c in classes.classes] == [56]
-    assert isinstance(router.check_student(*student_session_key(ENDED_STUDENT)), Refusal), "假的 router 不認得的學生一樣被拒"
+    assert isinstance(router.check_student(*student_session_key(ENDED_STUDENT), DEV_SID), Refusal), "假的 router 不認得的學生一樣被拒"
 
 
 def test_local_development_signs_a_student_in_with_openid_student(data_dir) -> None:
@@ -123,7 +124,7 @@ def test_production_uses_the_real_router() -> None:
 
     router = router_from_env({**ON_FLY, "ROAD_TEST_ROUTER": "real"}, transport=httpx.MockTransport(http))
 
-    assert router.check_student(1234, 789) == Refusal("expired", "API 金鑰已過期，請至 Portal 重新取得邀請碼")
+    assert router.check_student(1234, 789, 9001) == Refusal("expired", "API 金鑰已過期，請至 Portal 重新取得邀請碼")
 
 
 def test_an_unknown_router_setting_stops_with_a_message() -> None:

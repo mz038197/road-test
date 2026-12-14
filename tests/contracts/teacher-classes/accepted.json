@@ -3,7 +3,19 @@
   "user_id": 42,
   "is_admin": false,
   "classes": [
-    {"id": 56, "name": "週一 程式設計"},
-    {"id": 57, "name": "週三 進階班"}
+    {
+      "id": 56,
+      "name": "週一 程式設計",
+      "class_sessions": [
+        {"id": 299, "name": "第 4 堂", "session_at": "2026-11-30T01:00:00+00:00", "status": "ended"},
+        {"id": 301, "name": "第 5 堂", "session_at": "2026-12-07T01:00:00+00:00", "status": "in_progress"},
+        {"id": 300, "name": "第 6 堂", "session_at": "2026-12-14T01:00:00+00:00", "status": "upcoming"}
+      ]
+    },
+    {
+      "id": 57,
+      "name": "週三 進階班",
+      "class_sessions": []
+    }
   ]
 }

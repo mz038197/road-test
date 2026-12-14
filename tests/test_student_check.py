@@ -18,6 +18,7 @@ from road_test.web.student_check import Identity, StudentCheck
 
 CONTRACTS = Path(__file__).parent / "contracts" / "student-check"
 CREDENTIAL = "road-test-credential"
+SID = 9001  # Student ID Token 的 sid：做出這張 token 的 Router Sign-in（router ADR 0114）
 UNAVAILABLE = Refusal("unavailable", "驗證服務暫時無法使用，請稍後再試")
 
 
@@ -57,13 +58,13 @@ def student_check(router: FakeRouter, clock=None) -> StudentCheck:
 def test_an_accepted_student_comes_back_with_the_class_and_the_display_name() -> None:
     router = FakeRouter(contract("accepted"))
 
-    who = student_check(router).check(1234, 789)
+    who = student_check(router).check(1234, 789, SID)
 
     assert who == Identity(student_id=1234, class_id=56, class_session_id=789, display_name="07王小明")
     request = router.requests[0]
     assert (request.method, str(request.url)) == ("POST", "https://router.test/internal/student-check")
     assert request.headers["Authorization"] == f"Bearer {CREDENTIAL}", "用 road-test 自己的 Service Credential"
-    assert json.loads(request.content) == {"student_id": 1234, "class_session_id": 789}
+    assert json.loads(request.content) == {"student_id": 1234, "class_session_id": 789, "sid": SID}
 
 
 @pytest.mark.parametrize("reason, message", [
@@ -75,31 +76,49 @@ def test_an_accepted_student_comes_back_with_the_class_and_the_display_name() ->
 def test_a_refusal_carries_the_routers_reason(reason: str, message: str) -> None:
     answer = {**contract("refused"), "reason": reason, "message": message}
 
-    refused = student_check(FakeRouter(answer)).check(1234, 789)
+    refused = student_check(FakeRouter(answer)).check(1234, 789, SID)
 
     assert refused == Refusal(reason, message)
     assert not refused.is_outage
 
 
 def test_the_refused_contract_example_is_read_as_expired() -> None:
-    assert student_check(FakeRouter(contract("refused"))).check(1234, 789) == Refusal(
+    assert student_check(FakeRouter(contract("refused"))).check(1234, 789, SID) == Refusal(
         "expired", "API 金鑰已過期，請至 Portal 重新取得邀請碼")
+
+
+def test_a_router_sign_in_that_ended_is_refused_as_signed_out_and_is_not_an_outage() -> None:
+    refused = student_check(FakeRouter(contract("signed-out"))).check(1234, 789, SID)
+
+    assert refused == Refusal("signed_out", "已登出，請重新登入")
+    assert not refused.is_outage, "signed_out 要清 cookie，不是 router 故障"
+
+
+def test_another_router_sign_in_of_the_same_student_is_asked_on_its_own() -> None:
+    router = FakeRouter()
+    check = student_check(router)
+
+    check.check(1234, 789, SID)
+    check.check(1234, 789, SID + 1)
+
+    assert len(router.requests) == 2, "通過的結果只對同一個 sid 有效"
+    assert json.loads(router.requests[1].content)["sid"] == SID + 1
 
 
 def test_an_accepted_student_is_kept_for_60_seconds_per_student_and_class_session() -> None:
     router, clock = FakeRouter(), FakeClock()
     check = student_check(router, clock)
 
-    check.check(1234, 789)
+    check.check(1234, 789, SID)
     clock.now += 59
-    assert check.check(1234, 789).student_id == 1234
+    assert check.check(1234, 789, SID).student_id == 1234
     assert len(router.requests) == 1, "60 秒內第二次不打 router（學生輪詢結果頁）"
 
-    check.check(1234, 790)
+    check.check(1234, 790, SID)
     assert len(router.requests) == 2, "另一堂課分開問"
 
     clock.now += 2
-    check.check(1234, 789)
+    check.check(1234, 789, SID)
     assert len(router.requests) == 3, "60 秒後重新問 router，停用大約一分鐘內生效"
 
 
@@ -107,8 +126,8 @@ def test_a_refusal_is_not_kept() -> None:
     router = FakeRouter(contract("refused"))
     check = student_check(router)
 
-    check.check(1234, 789)
-    check.check(1234, 789)
+    check.check(1234, 789, SID)
+    check.check(1234, 789, SID)
 
     assert len(router.requests) == 2
 
@@ -134,7 +153,7 @@ def assert_unavailable_with_one_error(answer, caplog) -> None:
     (503, {"error": {"code": "x", "message": "y"}}),
 ])
 def test_router_errors_count_as_unavailable(status: int, body: dict, caplog) -> None:
-    assert_unavailable_with_one_error(student_check(FakeRouter(body, status=status)).check(1234, 789), caplog)
+    assert_unavailable_with_one_error(student_check(FakeRouter(body, status=status)).check(1234, 789, SID), caplog)
 
 
 @pytest.mark.parametrize("status, body, cause", [
@@ -142,7 +161,7 @@ def test_router_errors_count_as_unavailable(status: int, body: dict, caplog) -> 
     (400, contract("bad-request"), "road-test 送出的請求"),
 ])
 def test_a_road_test_misconfiguration_looks_like_an_outage_but_names_the_cause(status, body, cause, caplog) -> None:
-    answer = student_check(FakeRouter(body, status=status)).check(1234, 789)
+    answer = student_check(FakeRouter(body, status=status)).check(1234, 789, SID)
 
     assert answer == UNAVAILABLE, "學生看到的跟 router 故障一樣：不登出"
     sent = errors(caplog)
@@ -157,34 +176,34 @@ def test_a_road_test_misconfiguration_looks_like_an_outage_but_names_the_cause(s
     {"accepted": False},
 ])
 def test_an_answer_that_is_not_the_contract_counts_as_unavailable(body: dict, caplog) -> None:
-    assert_unavailable_with_one_error(student_check(FakeRouter(body)).check(1234, 789), caplog)
+    assert_unavailable_with_one_error(student_check(FakeRouter(body)).check(1234, 789, SID), caplog)
 
 
 def test_when_the_router_cannot_be_reached_it_is_unavailable(caplog) -> None:
     router = FakeRouter()
     router.raises = httpx.ConnectError("connection refused")
 
-    assert_unavailable_with_one_error(student_check(router).check(1234, 789), caplog)
+    assert_unavailable_with_one_error(student_check(router).check(1234, 789, SID), caplog)
 
 
 def test_an_expired_cache_is_not_extended_while_the_router_is_down(caplog) -> None:
     router, clock = FakeRouter(), FakeClock()
     check = student_check(router, clock)
-    check.check(1234, 789)
+    check.check(1234, 789, SID)
 
     clock.now += 61
     router.raises = httpx.ConnectError("down")
 
-    assert_unavailable_with_one_error(check.check(1234, 789), caplog)
+    assert_unavailable_with_one_error(check.check(1234, 789, SID), caplog)
     router.raises = None
     clock.now += 1
-    assert check.check(1234, 789).student_id == 1234, "router 回來後重新通過"
+    assert check.check(1234, 789, SID).student_id == 1234, "router 回來後重新通過"
 
 
 def test_the_router_is_asked_to_answer_within_3_seconds() -> None:
     router = FakeRouter()
 
-    student_check(router).check(1234, 789)
+    student_check(router).check(1234, 789, SID)
 
     timeout = router.requests[0].extensions["timeout"]
     assert all(0 < v <= 3 for v in timeout.values()), f"最多等 3 秒：{timeout}"
@@ -202,7 +221,7 @@ def test_the_whole_call_gives_up_after_the_deadline_even_when_the_router_trickle
                          clock=FakeClock(), deadline=0.2)
     started = time.monotonic()
     try:
-        answer = check.check(1234, 789)
+        answer = check.check(1234, 789, SID)
     finally:
         release.set()
 

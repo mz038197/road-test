@@ -77,7 +77,7 @@ Origin 檢查（VC-170）：不是 GET 的請求包括老師和學生的寫入�
 
 ### 後台 `/admin`
 
-沒登入時直接轉到 router 的 Google 登入（`openid teacher`），回來後網站驗過 ID token，發一張自己簽章的老師 cookie，12 小時有效。舊的 `/teacher.html` 轉到這裡。
+沒登入時直接轉到 router 的 Google 登入（`openid teacher`），回來後網站驗過 ID token，發一張自己簽章的老師 cookie。cookie 沒有期限，關瀏覽器就沒了。它跟著 router 的 Router Sign-in：router 說 `signed_out` 時，網站在 60 秒內清掉它。登出時網站清掉所有 cookie，再轉到 router 的 `/oauth/logout`（見 `docs/adr/0003-login-through-router-oauth.md`）。舊的 `/teacher.html` 轉到這裡。
 看得到的班級是 router 的 teacher-classes 給的，留 60 秒（admin 是所有班級）；沒有可管理的班級時顯示「你沒有可管理的班級」。學生的登入不能用後台，老師的 cookie 不能交件。
 
 - **班級**：選要管理的班級（顯示班級名稱）。

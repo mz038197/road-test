@@ -18,7 +18,6 @@ from conftest import SAME_SITE, SITE
 from conftest import STUDENT, DOWN_STUDENT, ENDED_STUDENT, FRAME_COUNT, FakeDetector, model, router_answers, run_queue, teacher_contract
 
 SITTING = 5400
-ONE_WEEK = 7 * 24 * 3600
 EXPIRED = "這堂課已經結束，或登入已失效，請重新登入"
 OUTAGE = "驗證服務暫時無法使用"
 KEY_COOKIE = "road_test_student"
@@ -34,7 +33,7 @@ def fake(data_dir) -> FakeRouter:
     (data_dir / "videos" / "0016E5.mp4").write_bytes(b"training video")
     (data_dir / "videos" / "Mini.mp4").write_bytes(b"mini video")
     return FakeRouter(router_answers(), down={student_session_key(DOWN_STUDENT)}, login_as=STUDENT, expires_in=SITTING,
-                      teacher_login_as=TeacherGrant(42, "陳老師"), teachers={42: teacher_contract("accepted")})
+                      teacher_login_as=TeacherGrant(42, "陳老師", sid=9101), teachers={42: teacher_contract("accepted")})
 
 
 @pytest.fixture
@@ -85,15 +84,14 @@ def header_of(page: str) -> str:
 # 課堂正常結束
 
 
-def test_signing_in_leaves_a_marker_that_says_nothing_and_outlives_the_key_by_a_bounded_time(site) -> None:
+def test_signing_in_leaves_a_marker_that_says_nothing_and_closes_with_the_browser(site) -> None:
     response = sign_in_student(site)
 
     marker = set_cookie(response, MARKER_COOKIE)
     lowered = marker.lower()
     assert "httponly" in lowered and "secure" in lowered and "samesite=lax" in lowered and "path=/" in lowered
     assert marker.startswith(f"{MARKER_COOKIE}=1;"), "標記不放金鑰也不放身分"
-    max_age = int(re.search(r"max-age=(\d+)", lowered).group(1))
-    assert SITTING < max_age <= SITTING + ONE_WEEK
+    assert "max-age" not in lowered, "跟學生 cookie 一樣關瀏覽器就沒了，下一個人不會看到「登入已失效」"
 
 
 def test_after_the_class_ends_the_home_page_says_so_once(site) -> None:
