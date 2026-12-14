@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs live in this repo's GitHub Issues, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues and specs live in Jira, in the default project of your `jira init`, used through the `jira` CLI, with the label `road-test`. Code and pull requests stay on GitHub. Older issues stay in GitHub Issues. When you start or finish a ticket, move its status as in **Ticket lifecycle**. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
