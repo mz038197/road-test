@@ -27,6 +27,7 @@ CALLBACK_PATH = "/auth/callback"
 ID_TOKEN_ALGORITHMS = ("RS256", "ES256")  # router 的簽章金鑰只會是這兩種（router 的 oauth_signing.py）
 CLOCK_SKEW_SECONDS = 30  # 容許 router 和網站的時鐘差幾秒（router 的規則是最多 60 秒）
 JWKS_RETRY_SECONDS = 60
+MISSING_KIDS_KEPT = 100  # 記住幾個找不到的 kid；不讓亂給的 kid 把記憶體撐大
 
 log = logging.getLogger(__name__)  # road_test 底下的 ERROR 會送到 vans-signals（signals.py）
 
@@ -80,7 +81,7 @@ class OAuthClient:
         self._redirect_uri = public_url.rstrip("/") + CALLBACK_PATH
         self._http = httpx.Client(transport=transport, timeout=TIMEOUT_SECONDS)
         self._jwks: dict[str, dict] = {}  # kid → router 的公鑰
-        self._missing_kid: tuple[str, float] | None = None
+        self._missing_kids: dict[str, float] = {}  # 找不到的 kid → 什麼時候以後可以再抓 JWKS
 
     @classmethod
     def from_env(cls, env: Mapping[str, str], *, transport: httpx.BaseTransport | None = None) -> "OAuthClient":
@@ -182,11 +183,11 @@ class OAuthClient:
         return claims
 
     def _signing_key(self, kid: str) -> dict | None | LoginFailure:
-        """這個 kid 的公鑰；沒看過就重抓 JWKS（router 換金鑰），找不到的 kid 一分鐘內不重抓。"""
+        """這個 kid 的公鑰；沒看過就重抓 JWKS（router 換金鑰），同一個找不到的 kid 一分鐘內不重抓。"""
         if kid in self._jwks:
             return self._jwks[kid]
         now = time.monotonic()
-        if self._missing_kid and self._missing_kid[0] == kid and now < self._missing_kid[1]:
+        if now < self._missing_kids.get(kid, now):
             return None
         try:
             response = self._http.get(f"{self._router_url}/oauth/jwks")
@@ -201,8 +202,15 @@ class OAuthClient:
             log.error("JWKS 的回應不符合合約")
             return UNAVAILABLE_LOGIN
         if kid not in self._jwks:
-            self._missing_kid = (kid, now + JWKS_RETRY_SECONDS)
+            self._remember_missing(kid, now)
         return self._jwks.get(kid)
+
+    def _remember_missing(self, kid: str, now: float) -> None:
+        """記下這個 kid 一分鐘內不重抓。過期的先丟掉；還是太多就丟最舊的。"""
+        self._missing_kids = {k: until for k, until in self._missing_kids.items() if now < until}
+        while len(self._missing_kids) >= MISSING_KIDS_KEPT:
+            del self._missing_kids[next(iter(self._missing_kids))]
+        self._missing_kids[kid] = now + JWKS_RETRY_SECONDS
 
 
 def _error_code(response: httpx.Response) -> str:

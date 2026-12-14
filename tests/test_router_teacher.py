@@ -165,6 +165,18 @@ def test_unknown_key_ids_do_not_hammer_the_router() -> None:
     assert http.count("/oauth/jwks") == 1
 
 
+def test_each_unknown_key_id_is_fetched_at_most_once_a_minute() -> None:
+    """router 合約：同一個不認得的 kid 一分鐘內最多重抓一次 JWKS。兩個 kid 輪流來也一樣。"""
+    http = Http()
+    router = http.router()
+
+    for kid in ("unknown-a", "unknown-b", "unknown-a", "unknown-b"):
+        http.token = id_token(kid=kid)
+        assert router.exchange_teacher_code("c", "v", NONCE) == REFUSED
+
+    assert http.count("/oauth/jwks") == 2
+
+
 @pytest.mark.parametrize("change", [
     {"token": httpx.Response(400, json=sample("oauth-token", "invalid-grant"))},
 ])
