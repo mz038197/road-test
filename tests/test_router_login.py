@@ -80,7 +80,7 @@ def test_the_code_is_exchanged_for_a_verified_student_until_the_end_of_the_class
 
     grant = http.router().exchange_student_code("the-code", "the-verifier", NONCE)
 
-    assert grant == StudentGrant(student_id=1234, class_id=56, class_session_id=789, expires=EXP)
+    assert grant == StudentGrant(student_id=1234, class_id=56, class_session_id=789, expires=EXP, sid=9001)
     request = next(r for r in http.asked if r.url.path == "/oauth/token")
     assert (request.method, str(request.url)) == ("POST", "https://router.test/oauth/token")
     assert {k: v[0] for k, v in parse_qs(request.content.decode()).items()} == {
@@ -128,6 +128,8 @@ def test_a_code_the_router_refuses_is_a_failed_login() -> None:
     pytest.param(lambda: student_token(iat=None), id="no-issued-at"),
     pytest.param(lambda: student_token(iat=int(time.time()) + 3600), id="issued-in-the-future"),
     pytest.param(lambda: student_token(nonce=None), id="no-nonce"),
+    pytest.param(lambda: student_token(sid=None), id="no-sid"),
+    pytest.param(lambda: student_token(sid="9001"), id="sid-not-an-integer"),
     pytest.param(lambda: student_token(nonce="another-sign-in"), id="nonce-of-another-sign-in"),
     pytest.param(lambda: "not.a.token", id="garbage"),
 ])

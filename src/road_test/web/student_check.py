@@ -1,7 +1,8 @@
 """road-test 自己的 Student Check 用戶端（road-test ADR 0004、router ADR 0109；沒有共用套件，router ADR 0082）。
 
-呼叫一次 `StudentCheck.check(學生 id, 課堂 id)`，回傳 Identity（這個學生在這堂課還有效）或 Refusal
-（被拒，或 router 連不上）。通過的結果留 60 秒，用 (student_id, class_session_id) 當索引。
+呼叫一次 `StudentCheck.check(學生 id, 課堂 id, sid)`，回傳 Identity（這個學生在這堂課還有效）或 Refusal
+（被拒，或 router 連不上）。sid 是 Student ID Token 的 sid：做出這張 token 的 Router Sign-in（router ADR 0114）。
+那個 Router Sign-in 結束了，router 回 signed_out。通過的結果留 60 秒，用 (student_id, class_session_id, sid) 當索引。
 VCR_URL 和 VCR_SERVICE_CREDENTIAL 見 router_client.py。
 """
 import logging
@@ -42,16 +43,17 @@ class StudentCheck:
         self._credential = credential
         self._http = httpx.Client(transport=transport, timeout=deadline)
         self.deadline = deadline
-        self._kept: KeptAnswers[tuple[int, int], Identity] = KeptAnswers(clock)  # (學生, 課堂) → 身分
+        self._kept: KeptAnswers[tuple[int, int, int], Identity] = KeptAnswers(clock)  # (學生, 課堂, sid) → 身分
 
-    def check(self, student_id: int, class_session_id: int) -> Identity | Refusal:
-        return self._kept.get((student_id, class_session_id), lambda: self._ask(student_id, class_session_id))
+    def check(self, student_id: int, class_session_id: int, sid: int) -> Identity | Refusal:
+        return self._kept.get((student_id, class_session_id, sid),
+                              lambda: self._ask(student_id, class_session_id, sid))
 
-    def _ask(self, student_id: int, class_session_id: int) -> Identity | Refusal:
+    def _ask(self, student_id: int, class_session_id: int, sid: int) -> Identity | Refusal:
         who = f"學生 {student_id}、課堂 {class_session_id}"
         try:
             response = post_within(self._http, self._url,
-                                   {"student_id": student_id, "class_session_id": class_session_id},
+                                   {"student_id": student_id, "class_session_id": class_session_id, "sid": sid},
                                    self._credential, self.deadline, "student-check")
         except httpx.HTTPError as e:  # 連不上、逾時
             log.error("Student Check 失敗（%s）：%s，%s", self._url, type(e).__name__, who)

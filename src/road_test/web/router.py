@@ -25,11 +25,14 @@ from road_test.web.teacher_classes import read_answer as read_classes
 DEV_SITTING_SECONDS = 3 * 3600  # 假的 router 的一堂課
 # 假的 router 在本機開發時登入成這個學生
 DEV_STUDENT = Identity(student_id=1234, class_id=56, class_session_id=789, display_name="本機學生")
-DEV_TEACHER = TeacherGrant(42, "本機老師")
+DEV_SID = 9001  # 假的 router 的 Router Sign-in id（ID token 的 sid）
+DEV_TEACHER = TeacherGrant(42, "本機老師", DEV_SID)
 _DEV_TEACHERS = {42: {"accepted": True, "user_id": 42, "is_admin": False, "classes": [{"id": 56, "name": "本機班級"}]}}
 # 假的 router 被問到不認得的學生時的回答。跟 router 的一字不差：router 的 Student Check 對 invalid 和 disabled
 # 都回 AuthenticationError 的訊息（router 的 key_check_use_case.py 的 REFUSAL_NOTICES）
 NOT_A_STUDENT = {"accepted": False, "reason": "invalid", "message": "無效的 API 金鑰"}
+# Router Sign-in 已結束時，Student Check 和 Teacher Classes 都這樣回（router 的 docs/contracts/*/signed-out.json）
+SIGNED_OUT = {"accepted": False, "reason": "signed_out", "message": "已登出，請重新登入"}
 
 
 def student_answer(student: Identity) -> dict:
@@ -44,7 +47,7 @@ def student_session_key(student: Identity) -> tuple[int, int]:
 
 
 class Router(Protocol):
-    def check_student(self, student_id: int, class_session_id: int) -> Identity | Refusal:
+    def check_student(self, student_id: int, class_session_id: int, sid: int) -> Identity | Refusal:
         """Student Check：這個學生在這堂課還有效嗎（router 連不上時是 UNAVAILABLE），通過的留 60 秒。"""
         ...
 
@@ -64,8 +67,12 @@ class Router(Protocol):
         """用授權碼換 ID token 並驗過（nonce 要是這次登入的），拿到老師的 user id 和顯示名稱。"""
         ...
 
-    def teacher_classes(self, user_id: int) -> ManagedClasses | Refusal:
-        """這位老師能管理哪些班級（admin 是全部），留 60 秒；不是老師或 router 連不上是 Refusal。"""
+    def teacher_classes(self, user_id: int, sid: int) -> ManagedClasses | Refusal:
+        """這位老師能管理哪些班級（admin 是全部），留 60 秒；不是老師、Router Sign-in 已結束或 router 連不上是 Refusal。"""
+        ...
+
+    def logout_url(self) -> str:
+        """登出時要轉去的地方：router 的 end-session endpoint，結束這個瀏覽器的 Router Sign-in（router ADR 0114）。"""
         ...
 
 
@@ -77,8 +84,8 @@ class RealRouter:
         self._oauth = oauth
         self._teacher_classes = teacher_classes
 
-    def check_student(self, student_id: int, class_session_id: int) -> Identity | Refusal:
-        return self._student_check.check(student_id, class_session_id)
+    def check_student(self, student_id: int, class_session_id: int, sid: int) -> Identity | Refusal:
+        return self._student_check.check(student_id, class_session_id, sid)
 
     def student_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
         return self._oauth.student_login_url(state, code_challenge, nonce)
@@ -92,8 +99,11 @@ class RealRouter:
     def exchange_teacher_code(self, code: str, code_verifier: str, nonce: str) -> TeacherGrant | LoginFailure:
         return self._oauth.exchange_teacher_code(code, code_verifier, nonce)
 
-    def teacher_classes(self, user_id: int) -> ManagedClasses | Refusal:
-        return self._teacher_classes.of(user_id)
+    def teacher_classes(self, user_id: int, sid: int) -> ManagedClasses | Refusal:
+        return self._teacher_classes.of(user_id, sid)
+
+    def logout_url(self) -> str:
+        return self._oauth.logout_url()
 
 
 class FakeRouter:
@@ -105,6 +115,8 @@ class FakeRouter:
     換 token 時記下的 nonce 跟授權碼當初的 nonce 不同就拒絕，跟網站驗 ID token 的 nonce 一樣。
     login_down=True 時換 token 當成 router 連不上。
     老師登入成 teacher_login_as；teachers 是 {user id: router 的 teacher-classes 回應}，classes_down=True 時當成連不上。
+    學生登入拿到的 sid 是 self.sid，老師的是 teacher_login_as.sid。signed_out 裡的 sid 是已經結束的 Router Sign-in：
+    Student Check 和 Teacher Classes 帶這個 sid 來問，都回 signed_out，跟真的 router 一樣（router ADR 0114）。
     """
 
     def __init__(self, answers: Mapping[tuple[int, int], dict], *, down: Collection[tuple[int, int]] = (),
@@ -120,12 +132,16 @@ class FakeRouter:
         self.teachers = dict(_DEV_TEACHERS if teachers is None else teachers)
         self.teacher_login_as = teacher_login_as
         self.classes_down = False
+        self.sid = DEV_SID
+        self.signed_out: set[int] = set()
         self._codes: dict[str, tuple[str, str]] = {}  # 授權碼 → (code_challenge, nonce)
 
-    def check_student(self, student_id: int, class_session_id: int) -> Identity | Refusal:
+    def check_student(self, student_id: int, class_session_id: int, sid: int) -> Identity | Refusal:
         key = (student_id, class_session_id)
         if key in self._down:
             return UNAVAILABLE
+        if sid in self.signed_out:
+            return read_answer(SIGNED_OUT)
         return read_answer(self._answers.get(key, NOT_A_STUDENT))
 
     def student_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
@@ -145,7 +161,7 @@ class FakeRouter:
     def exchange_student_code(self, code: str, code_verifier: str, nonce: str) -> StudentGrant | LoginFailure:
         who = self.login_as
         return self._redeem(code, code_verifier, nonce) or StudentGrant(
-            who.student_id, who.class_id, who.class_session_id, int(self._clock()) + self._expires_in)
+            who.student_id, who.class_id, who.class_session_id, int(self._clock()) + self._expires_in, self.sid)
 
     def teacher_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
         # 假的 router 沒有登入頁，兩種登入一樣直接回 callback
@@ -154,13 +170,19 @@ class FakeRouter:
     def exchange_teacher_code(self, code: str, code_verifier: str, nonce: str) -> TeacherGrant | LoginFailure:
         return self._redeem(code, code_verifier, nonce) or self.teacher_login_as
 
-    def teacher_classes(self, user_id: int) -> ManagedClasses | Refusal:
+    def teacher_classes(self, user_id: int, sid: int) -> ManagedClasses | Refusal:
         if self.classes_down:
             return UNAVAILABLE
+        if sid in self.signed_out:
+            return read_classes(SIGNED_OUT)
         answer = self.teachers.get(user_id)
         if answer is None:
             return Refusal("not_a_teacher", "此帳號不是教師或管理員")
         return read_classes(answer)
+
+    def logout_url(self) -> str:
+        # 假的 router 沒有 Router Sign-in 可以結束：登出後回首頁
+        return "/"
 
 
 def router_from_env(env: Mapping[str, str], *, teacher_classes_clock: Callable[[], float] = time.monotonic,

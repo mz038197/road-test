@@ -38,6 +38,7 @@ def sample(folder: str, name: str) -> dict:
 
 
 NONCE = sample("id-token", "teacher-claims")["nonce"]  # 這次登入記下的 nonce
+SID = sample("id-token", "teacher-claims")["sid"]  # 做出這張 ID token 的 Router Sign-in（router ADR 0114）
 
 
 def public_jwk(key, kid: str, alg: str) -> dict:
@@ -96,7 +97,7 @@ def test_the_code_is_exchanged_for_a_verified_teacher(key, alg) -> None:
 
     grant = http.router().exchange_teacher_code("the-code", "the-verifier", NONCE)
 
-    assert grant == TeacherGrant(42, "林老師")
+    assert grant == TeacherGrant(42, "林老師", sid=SID), "sid 是做出這張 ID token 的 Router Sign-in"
     request = next(r for r in http.asked if r.url.path == "/oauth/token")
     assert {k: v[0] for k, v in parse_qs(request.content.decode()).items()} == {
         "grant_type": "authorization_code", "code": "the-code", "code_verifier": "the-verifier",
@@ -117,6 +118,8 @@ def test_the_code_is_exchanged_for_a_verified_teacher(key, alg) -> None:
     pytest.param(lambda: id_token(iat=None), id="no-issued-at"),
     pytest.param(lambda: id_token(iat=int(time.time()) + 3600), id="issued-in-the-future"),
     pytest.param(lambda: id_token(nonce=None), id="no-nonce"),
+    pytest.param(lambda: id_token(sid=None), id="no-sid"),
+    pytest.param(lambda: id_token(sid="9001"), id="sid-not-an-integer"),
     pytest.param(lambda: id_token(nonce="another-sign-in"), id="nonce-of-another-sign-in"),
     pytest.param(lambda: jwt.encode({**sample("id-token", "teacher-claims"), "exp": int(time.time()) + 300},
                                     "a-shared-secret-that-is-long-enough-for-hs256", algorithm="HS256",
@@ -222,13 +225,31 @@ class Classes:
 def test_the_classes_a_teacher_manages_come_from_teacher_classes() -> None:
     http = Classes(httpx.Response(200, json=sample("teacher-classes", "accepted")))
 
-    answer = http.router().teacher_classes(42)
+    answer = http.router().teacher_classes(42, SID)
 
     assert answer == ManagedClasses(False, (ClassRef(56, "週一 程式設計"), ClassRef(57, "週三 進階班")))
     request = http.asked[0]
     assert (request.method, str(request.url)) == ("POST", "https://router.test/internal/teacher-classes")
     assert request.headers["Authorization"] == "Bearer service-credential"
-    assert json.loads(request.content) == {"user_id": 42}
+    assert json.loads(request.content) == {"user_id": 42, "sid": SID}
+
+
+def test_a_router_sign_in_that_ended_is_refused_as_signed_out_and_is_not_an_outage() -> None:
+    answer = Classes(httpx.Response(200, json=sample("teacher-classes", "signed-out"))).router().teacher_classes(42, SID)
+
+    assert answer == Refusal("signed_out", "已登出，請重新登入")
+    assert not answer.is_outage, "signed_out 要清 cookie，不是 router 故障"
+
+
+def test_another_router_sign_in_of_the_same_teacher_is_asked_on_its_own() -> None:
+    http = Classes(httpx.Response(200, json=sample("teacher-classes", "accepted")))
+    router = http.router()
+
+    router.teacher_classes(42, SID)
+    router.teacher_classes(42, SID + 1)
+
+    assert len(http.asked) == 2, "通過的結果只對同一個 sid 有效"
+    assert json.loads(http.asked[1].content) == {"user_id": 42, "sid": SID + 1}
 
 
 def test_the_answer_is_kept_for_60_seconds() -> None:
@@ -236,20 +257,20 @@ def test_the_answer_is_kept_for_60_seconds() -> None:
     http = Classes(httpx.Response(200, json=sample("teacher-classes", "accepted")))
     router = http.router(clock=lambda: now[0])
 
-    router.teacher_classes(42)
+    router.teacher_classes(42, SID)
     now[0] += 59
-    router.teacher_classes(42)
+    router.teacher_classes(42, SID)
     assert len(http.asked) == 1
-    router.teacher_classes(43)
+    router.teacher_classes(43, SID)
     assert len(http.asked) == 2, "每位老師分開留"
 
     now[0] += 2
-    router.teacher_classes(42)
+    router.teacher_classes(42, SID)
     assert len(http.asked) == 3, "超過 60 秒要重問，班級被拿走才會一分鐘內生效"
 
 
 def test_someone_who_is_not_a_teacher_is_refused_with_the_routers_message() -> None:
-    answer = Classes(httpx.Response(200, json=sample("teacher-classes", "refused"))).router().teacher_classes(42)
+    answer = Classes(httpx.Response(200, json=sample("teacher-classes", "refused"))).router().teacher_classes(42, SID)
 
     assert answer == Refusal("not_a_teacher", "此帳號不是教師或管理員")
 
@@ -267,10 +288,10 @@ def test_a_router_that_cannot_answer_is_unavailable_and_is_not_kept(response, ca
     http = Classes(response)
     router = http.router()
 
-    answer = router.teacher_classes(42)
+    answer = router.teacher_classes(42, SID)
 
     assert answer == Refusal("unavailable", "驗證服務暫時無法使用，請稍後再試")
     assert "service-credential" not in caplog.text
     assert any(r.levelno >= logging.ERROR for r in caplog.records)
-    router.teacher_classes(42)
+    router.teacher_classes(42, SID)
     assert len(http.asked) == 2, "故障的回答不留"

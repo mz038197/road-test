@@ -24,6 +24,8 @@ from road_test.web.router_client import DEFAULT_URL, TIMEOUT_SECONDS, UNAVAILABL
 DEFAULT_CLIENT_ID = "road-test"
 DEFAULT_PUBLIC_URL = "https://lukao.vanscoding.com"
 CALLBACK_PATH = "/auth/callback"
+# router 的 end-session endpoint，discovery 的 end_session_endpoint（router ADR 0114，docs/contracts/discovery）
+LOGOUT_PATH = "/oauth/logout"
 ID_TOKEN_ALGORITHMS = ("RS256", "ES256")  # router 的簽章金鑰只會是這兩種（router 的 oauth_signing.py）
 CLOCK_SKEW_SECONDS = 30  # 容許 router 和網站的時鐘差幾秒（router 的規則是最多 60 秒）
 JWKS_RETRY_SECONDS = 60
@@ -44,11 +46,13 @@ def public_url_from_env(env: Mapping[str, str]) -> str:
 
 @dataclass(frozen=True)
 class StudentGrant:
-    """驗過的 Student ID Token 說的學生：router 的學生 id、班級、課堂，和 ID token 的 exp（這堂課結束的時間）。"""
+    """驗過的 Student ID Token 說的學生：router 的學生 id、班級、課堂、ID token 的 exp（這堂課結束的時間），
+    和 sid（做出這張 token 的 Router Sign-in，router ADR 0114）。"""
     student_id: int
     class_id: int
     class_session_id: int
     expires: int
+    sid: int
 
 
 @dataclass(frozen=True)
@@ -58,9 +62,10 @@ class LoginFailure:
 
 @dataclass(frozen=True)
 class TeacherGrant:
-    """驗過的 ID token 說的老師：router 的 user id 和顯示名稱。"""
+    """驗過的 ID token 說的老師：router 的 user id、顯示名稱和 sid（做出這張 token 的 Router Sign-in）。"""
     user_id: int
     display_name: str
+    sid: int
 
 
 REFUSED = LoginFailure("refused")
@@ -79,6 +84,7 @@ class OAuthClient:
         self._client_id = client_id
         self._client_secret = client_secret
         self._redirect_uri = public_url.rstrip("/") + CALLBACK_PATH
+        self._home = public_url.rstrip("/") + "/"
         self._http = httpx.Client(transport=transport, timeout=TIMEOUT_SECONDS)
         self._jwks: dict[str, dict] = {}  # kid → router 的公鑰
         self._missing_kids: dict[str, float] = {}  # 找不到的 kid → 什麼時候以後可以再抓 JWKS
@@ -103,6 +109,12 @@ class OAuthClient:
 
     def teacher_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
         return self._login_url("openid teacher", state, code_challenge, nonce)
+
+    def logout_url(self) -> str:
+        """登出要轉去的 router end-session endpoint。router 結束 Router Sign-in 後導到 Google 登出，不回網站，
+        所以不必讀 discovery；client_id 和 post_logout_redirect_uri 照合約帶上。"""
+        query = urlencode({"client_id": self._client_id, "post_logout_redirect_uri": self._home})
+        return f"{self._router_url}{LOGOUT_PATH}?{query}"
 
     def _redeem(self, code: str, code_verifier: str) -> httpx.Response | LoginFailure:
         try:
@@ -140,23 +152,23 @@ class OAuthClient:
     def exchange_student_code(self, code: str, code_verifier: str, nonce: str) -> StudentGrant | LoginFailure:
         """`openid student`：Student ID Token 說的學生和課堂，到期是 ID token 的 exp（ADR 0004）。
         nonce 是這次登入記下的，ID token 的 nonce 要跟它一樣。"""
-        claims = self._id_token_claims(code, code_verifier, nonce, ("class_id", "class_session_id"))
+        claims = self._id_token_claims(code, code_verifier, nonce, ("class_id", "class_session_id", "sid"))
         if isinstance(claims, LoginFailure):
             return claims
-        subject, class_id, session_id = claims["sub"], claims["class_id"], claims["class_session_id"]
-        if not _is_user_id(subject) or type(class_id) is not int or type(session_id) is not int:
-            return _bad_token("sub、class_id 或 class_session_id 不符合合約")
-        return StudentGrant(int(subject), class_id, session_id, int(claims["exp"]))
+        subject, class_id, session_id, sid = claims["sub"], claims["class_id"], claims["class_session_id"], claims["sid"]
+        if not _is_user_id(subject) or any(type(v) is not int for v in (class_id, session_id, sid)):
+            return _bad_token("sub、class_id、class_session_id 或 sid 不符合合約")
+        return StudentGrant(int(subject), class_id, session_id, int(claims["exp"]), sid)
 
     def exchange_teacher_code(self, code: str, code_verifier: str, nonce: str) -> TeacherGrant | LoginFailure:
         """`openid teacher`：ID token 說的老師的 user id 和顯示名稱。nonce 的驗法和學生的一樣。"""
-        claims = self._id_token_claims(code, code_verifier, nonce, ())
+        claims = self._id_token_claims(code, code_verifier, nonce, ("sid",))
         if isinstance(claims, LoginFailure):
             return claims
-        subject, name = claims["sub"], claims.get("name", "")
-        if not _is_user_id(subject) or not isinstance(name, str):
-            return _bad_token("sub 或 name 不符合合約")
-        return TeacherGrant(int(subject), name)
+        subject, name, sid = claims["sub"], claims.get("name", ""), claims["sid"]
+        if not _is_user_id(subject) or not isinstance(name, str) or type(sid) is not int:
+            return _bad_token("sub、name 或 sid 不符合合約")
+        return TeacherGrant(int(subject), name, sid)
 
     def _verify(self, token: str, nonce: str, required: tuple[str, ...]) -> dict | LoginFailure:
         try:

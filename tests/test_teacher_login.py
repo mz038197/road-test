@@ -14,9 +14,9 @@ from conftest import (ALL_CLASSES, STUDENT, FRAME_COUNT, OTHER_CLASS_STUDENT, TE
 
 TWELVE_HOURS = 12 * 3600
 SECRET = "teacher-cookie-secret-for-this-test"
-TEACHER = TeacherGrant(42, "陳老師")
-ADMIN = TeacherGrant(1, "管理員")
-OUTSIDER = TeacherGrant(99, "不是老師的人")
+TEACHER = TeacherGrant(42, "陳老師", sid=9101)
+ADMIN = TeacherGrant(1, "管理員", sid=9102)
+OUTSIDER = TeacherGrant(99, "不是老師的人", sid=9103)
 
 
 class Clock:
@@ -107,19 +107,19 @@ def test_the_old_teacher_page_goes_to_the_back_office(site) -> None:
     assert response.headers["location"] == "/admin"
 
 
-def test_the_teacher_cookie_is_locked_down_and_lasts_12_hours(site) -> None:
+def test_the_teacher_cookie_is_locked_down_and_closes_with_the_browser(site) -> None:
     cookie = set_cookie(sign_in(site), "road_test_teacher").lower()
 
     assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie and "path=/" in cookie
-    assert f"max-age={TWELVE_HOURS}" in cookie
+    assert "max-age" not in cookie, "期限是 Router Sign-in 的，不是 cookie 的（router ADR 0114）"
 
 
-def test_the_teacher_stays_in_for_12_hours_and_no_longer(site, clock) -> None:
+def test_the_teacher_stays_in_until_the_router_sign_in_ends(site, fake, clock) -> None:
     sign_in(site)
 
-    clock.now += TWELVE_HOURS - 1
-    assert site.get("/api/teacher/classes").status_code == 200
-    clock.now += 2
+    clock.now += TWELVE_HOURS + 1
+    assert site.get("/api/teacher/classes").status_code == 200, "網站自己不再算 12 小時"
+    fake.signed_out.add(TEACHER.sid)
     assert site.get("/api/teacher/classes").status_code == 401
     assert site.get("/admin").status_code in (302, 303)
 
@@ -228,13 +228,14 @@ def test_an_admin_sees_every_class(site, fake) -> None:
     assert body["is_admin"] is True and [c["id"] for c in body["classes"]] == [56, 57, 58]
 
 
-def test_someone_the_router_no_longer_calls_a_teacher_is_refused(site, fake) -> None:
+def test_someone_the_router_no_longer_calls_a_teacher_is_signed_out(site, fake) -> None:
     fake.teacher_login_as = OUTSIDER
     sign_in(site)
 
     response = site.get("/api/teacher/classes")
 
-    assert (response.status_code, response.json()["detail"]) == (403, "此帳號不是教師或管理員")
+    assert (response.status_code, response.headers["X-Login-Notice"]) == (401, "login_required")
+    assert "max-age=0" in set_cookie(response, "road_test_teacher").lower(), "不是中斷的拒絕都清 cookie（ADR 0114）"
 
 
 def test_when_the_router_is_down_the_teacher_stays_signed_in(site, fake) -> None:
@@ -327,9 +328,9 @@ def test_a_teacher_api_without_a_login_tells_the_page_to_go_home(site, path: str
     assert response.headers["X-Login-Notice"] == "login_required"
 
 
-def test_an_expired_teacher_cookie_tells_the_page_to_go_home(site, clock) -> None:
+def test_a_signed_out_teacher_cookie_tells_the_page_to_go_home(site, fake) -> None:
     sign_in(site)
-    clock.now += TWELVE_HOURS + 1
+    fake.signed_out.add(TEACHER.sid)
 
     response = site.get("/api/teacher/classes")
 

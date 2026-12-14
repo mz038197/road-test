@@ -15,7 +15,7 @@ PAGES = ["/", "/brief", "/submit.html", "/result.html", "/admin"]
 def site(open_site, data_dir):
     (data_dir / "videos").mkdir()
     return open_site(router=FakeRouter(router_answers(), down={student_session_key(DOWN_STUDENT)}, login_as=STUDENT,
-                                       teacher_login_as=TeacherGrant(42, "陳老師"),
+                                       teacher_login_as=TeacherGrant(42, "陳老師", sid=9101),
                                        teachers={42: teacher_contract("accepted")}))
 
 

@@ -102,13 +102,16 @@ TEACHERS = {
 }
 
 
-def fake_router(answers: dict | None = None, student_check_clock=None) -> RealRouter:
+def fake_router(answers: dict | None = None, student_check_clock=None, asked: list | None = None) -> RealRouter:
     """假的 router：只換掉 HTTP 那一層，網站自己的 Student Check 用戶端（快取、記錄、錯誤處理）照樣跑。
-    answers 是 {(student_id, class_session_id): Student Check 的回應}，可以在測試中改。"""
+    answers 是 {(student_id, class_session_id): Student Check 的回應}，可以在測試中改。
+    asked 有給的話，記下每個 Student Check 和 Teacher Classes 請求的路徑和本文。"""
     answers = router_answers() if answers is None else answers
 
     def http(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
+        if asked is not None:
+            asked.append({"path": request.url.path, **body})
         if request.url.path == "/internal/teacher-classes":
             answer = TEACHERS.get(body["user_id"])
             return httpx.Response(200, json=answer or teacher_contract("refused"))
@@ -155,7 +158,7 @@ def cookie_jar(tmp_path_factory):
     with TestClient(app, base_url=SITE, headers=SAME_SITE, follow_redirects=False) as c:
         _login.update(router=router, client=c)
         for user_id in TEACHER_USERS.values():
-            router.teacher_login_as = TeacherGrant(user_id, "測試老師")
+            router.teacher_login_as = TeacherGrant(user_id, "測試老師", sid=7000 + user_id)
             c.get(c.get("/auth/teacher/login").headers["location"])
             _teacher_cookies[user_id] = c.cookies["road_test_teacher"]
             c.cookies.clear()
