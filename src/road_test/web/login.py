@@ -1,6 +1,7 @@
 """學生從首頁、老師從 /admin 登入（road-test ADR 0003、0004）：/auth 底下的路徑和四張 cookie。
 
-  road_test_login      登入途中的 state 和 PKCE verifier：簽章、10 分鐘、只限 /auth
+  road_test_login      登入途中的 state、PKCE verifier 和 nonce（router ADR 0110）：簽章、10 分鐘、只限 /auth，
+                       callback 用一次就刪掉
   road_test_student    網站自己簽章的學生身分（student_id、class_id、class_session_id、到期）：HttpOnly、Secure、
                        SameSite=Lax，到期是 Student ID Token 的 exp（這堂課結束）。不存金鑰，也不存顯示名稱
   road_test_signed_in  標記「這個瀏覽器登入過」，值只有 1：比學生 cookie 多活一天，過期後才分得出課堂結束和第一次來
@@ -204,12 +205,14 @@ def login_routes(router: Router, clock: Callable[[], float], secret: bytes, teac
     routes = APIRouter()
     login_key = _signing_key(secret, b"road-test-login-cookie")
 
-    def start(kind: LoginKind, login_url: Callable[[str, str], str], **extra) -> Response:
-        state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
+    def start(kind: LoginKind, login_url: Callable[[str, str, str], str], **extra) -> Response:
+        # state 和 nonce 各 256 個隨機位元（規則至少 128）
+        state, verifier, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(48), secrets.token_urlsafe(32)
         challenge = _b64url(hashlib.sha256(verifier.encode()).digest())
-        response = RedirectResponse(login_url(state, challenge), status_code=303)
-        response.set_cookie(LOGIN_COOKIE, _seal(login_key, {"state": state, "verifier": verifier, "kind": kind,
-                                                            "expires": int(clock()) + LOGIN_SECONDS, **extra}),
+        response = RedirectResponse(login_url(state, challenge, nonce), status_code=303)
+        response.set_cookie(LOGIN_COOKIE, _seal(login_key, {"state": state, "verifier": verifier, "nonce": nonce,
+                                                            "kind": kind, "expires": int(clock()) + LOGIN_SECONDS,
+                                                            **extra}),
                             max_age=LOGIN_SECONDS, path="/auth", **_COOKIE_FLAGS)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -224,15 +227,16 @@ def login_routes(router: Router, clock: Callable[[], float], secret: bytes, teac
 
     def finish(request: Request, state: str, code: str, error: str) -> tuple[Response, StudentGrant | TeacherGrant | None]:
         pending = _open(login_key, request.cookies.get(LOGIN_COOKIE, ""))
-        if (pending is None or pending.get("kind") not in tuple(LoginKind) or clock() > pending["expires"]
-                or not hmac.compare_digest(state.encode(), pending["state"].encode())):
+        if (pending is None or pending.get("kind") not in tuple(LoginKind) or "nonce" not in pending
+                or clock() > pending["expires"] or not hmac.compare_digest(state.encode(), pending["state"].encode())):
             return go_home("login_failed"), None
         if error:
             return go_home("login_denied" if error == "access_denied" else "login_failed"), None
         if not code:
             return go_home("login_failed"), None
         teacher = pending["kind"] == LoginKind.TEACHER
-        grant = (router.exchange_teacher_code if teacher else router.exchange_student_code)(code, pending["verifier"])
+        exchange = router.exchange_teacher_code if teacher else router.exchange_student_code
+        grant = exchange(code, pending["verifier"], pending["nonce"])
         if isinstance(grant, LoginFailure):
             return go_home(UNAVAILABLE_REASON if grant.reason == UNAVAILABLE_REASON else "login_failed"), None
         return RedirectResponse(_back_office_page(pending.get("next", "")) if teacher else "/brief", status_code=303), grant
@@ -240,7 +244,7 @@ def login_routes(router: Router, clock: Callable[[], float], secret: bytes, teac
     @routes.get("/auth/callback")
     def callback(request: Request, state: str = "", code: str = "", error: str = ""):
         response, grant = finish(request, state, code, error)
-        response.delete_cookie(LOGIN_COOKIE, path="/auth", **_COOKIE_FLAGS)  # state 只能用一次
+        response.delete_cookie(LOGIN_COOKIE, path="/auth", **_COOKIE_FLAGS)  # 登入途中的紀錄只能用一次
         if isinstance(grant, StudentGrant):
             lifetime = max(grant.expires - int(clock()), 0)  # 到 ID token 的 exp，也就是這堂課結束
             response.set_cookie(STUDENT_COOKIE, student_cookie.issue(grant), max_age=lifetime, path="/",

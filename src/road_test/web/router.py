@@ -48,20 +48,20 @@ class Router(Protocol):
         """Student Check：這個學生在這堂課還有效嗎（router 連不上時是 UNAVAILABLE），通過的留 60 秒。"""
         ...
 
-    def student_login_url(self, state: str, code_challenge: str) -> str:
-        """學生登入（openid student scope）要轉去的授權網址，帶 state 和 PKCE（S256）。"""
+    def student_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
+        """學生登入（openid student scope）要轉去的授權網址，帶 state、PKCE（S256）和 nonce。"""
         ...
 
-    def exchange_student_code(self, code: str, code_verifier: str) -> StudentGrant | LoginFailure:
-        """用授權碼加 PKCE verifier 換 Student ID Token 並驗過，拿到學生、課堂和到期時間。"""
+    def exchange_student_code(self, code: str, code_verifier: str, nonce: str) -> StudentGrant | LoginFailure:
+        """用授權碼加 PKCE verifier 換 Student ID Token 並驗過（nonce 要是這次登入的），拿到學生、課堂和到期時間。"""
         ...
 
-    def teacher_login_url(self, state: str, code_challenge: str) -> str:
-        """老師登入（openid teacher scope）要轉去的授權網址，帶 state 和 PKCE（S256）。"""
+    def teacher_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
+        """老師登入（openid teacher scope）要轉去的授權網址，帶 state、PKCE（S256）和 nonce。"""
         ...
 
-    def exchange_teacher_code(self, code: str, code_verifier: str) -> TeacherGrant | LoginFailure:
-        """用授權碼換 ID token 並驗過，拿到老師的 user id 和顯示名稱。"""
+    def exchange_teacher_code(self, code: str, code_verifier: str, nonce: str) -> TeacherGrant | LoginFailure:
+        """用授權碼換 ID token 並驗過（nonce 要是這次登入的），拿到老師的 user id 和顯示名稱。"""
         ...
 
     def teacher_classes(self, user_id: int) -> ManagedClasses | Refusal:
@@ -80,17 +80,17 @@ class RealRouter:
     def check_student(self, student_id: int, class_session_id: int) -> Identity | Refusal:
         return self._student_check.check(student_id, class_session_id)
 
-    def student_login_url(self, state: str, code_challenge: str) -> str:
-        return self._oauth.student_login_url(state, code_challenge)
+    def student_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
+        return self._oauth.student_login_url(state, code_challenge, nonce)
 
-    def exchange_student_code(self, code: str, code_verifier: str) -> StudentGrant | LoginFailure:
-        return self._oauth.exchange_student_code(code, code_verifier)
+    def exchange_student_code(self, code: str, code_verifier: str, nonce: str) -> StudentGrant | LoginFailure:
+        return self._oauth.exchange_student_code(code, code_verifier, nonce)
 
-    def teacher_login_url(self, state: str, code_challenge: str) -> str:
-        return self._oauth.teacher_login_url(state, code_challenge)
+    def teacher_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
+        return self._oauth.teacher_login_url(state, code_challenge, nonce)
 
-    def exchange_teacher_code(self, code: str, code_verifier: str) -> TeacherGrant | LoginFailure:
-        return self._oauth.exchange_teacher_code(code, code_verifier)
+    def exchange_teacher_code(self, code: str, code_verifier: str, nonce: str) -> TeacherGrant | LoginFailure:
+        return self._oauth.exchange_teacher_code(code, code_verifier, nonce)
 
     def teacher_classes(self, user_id: int) -> ManagedClasses | Refusal:
         return self._teacher_classes.of(user_id)
@@ -101,7 +101,8 @@ class FakeRouter:
     down 裡的 (student_id, class_session_id) 當成 router 連不上。
 
     學生登入時不經過登入頁，直接帶授權碼回 callback，登入成 login_as 這個學生，到期是 clock() 加 expires_in
-    （真的 router 給的是 Student ID Token 的 exp）。授權碼只能用一次、要對得上 PKCE，跟真的 router 一樣。
+    （真的 router 給的是 Student ID Token 的 exp）。授權碼只能用一次、要對得上 PKCE，跟真的 router 一樣；
+    換 token 時記下的 nonce 跟授權碼當初的 nonce 不同就拒絕，跟網站驗 ID token 的 nonce 一樣。
     login_down=True 時換 token 當成 router 連不上。
     老師登入成 teacher_login_as；teachers 是 {user id: router 的 teacher-classes 回應}，classes_down=True 時當成連不上。
     """
@@ -119,7 +120,7 @@ class FakeRouter:
         self.teachers = dict(_DEV_TEACHERS if teachers is None else teachers)
         self.teacher_login_as = teacher_login_as
         self.classes_down = False
-        self._codes: dict[str, str] = {}  # 授權碼 → code_challenge
+        self._codes: dict[str, tuple[str, str]] = {}  # 授權碼 → (code_challenge, nonce)
 
     def check_student(self, student_id: int, class_session_id: int) -> Identity | Refusal:
         key = (student_id, class_session_id)
@@ -127,30 +128,31 @@ class FakeRouter:
             return UNAVAILABLE
         return read_answer(self._answers.get(key, NOT_A_STUDENT))
 
-    def student_login_url(self, state: str, code_challenge: str) -> str:
+    def student_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
         code = secrets.token_urlsafe(16)
-        self._codes[code] = code_challenge
+        self._codes[code] = (code_challenge, nonce)
         return f"{CALLBACK_PATH}?{urlencode({'code': code, 'state': state})}"
 
-    def _redeem(self, code: str, code_verifier: str) -> LoginFailure | None:
+    def _redeem(self, code: str, code_verifier: str, nonce: str) -> LoginFailure | None:
         if self.login_down:
             return UNAVAILABLE_LOGIN
-        challenge = self._codes.pop(code, None)
+        challenge, issued_nonce = self._codes.pop(code, (None, None))
         digest = hashlib.sha256(code_verifier.encode()).digest()
-        if challenge != base64.urlsafe_b64encode(digest).rstrip(b"=").decode():
+        if challenge != base64.urlsafe_b64encode(digest).rstrip(b"=").decode() or issued_nonce != nonce:
             return REFUSED
         return None
 
-    def exchange_student_code(self, code: str, code_verifier: str) -> StudentGrant | LoginFailure:
+    def exchange_student_code(self, code: str, code_verifier: str, nonce: str) -> StudentGrant | LoginFailure:
         who = self.login_as
-        return self._redeem(code, code_verifier) or StudentGrant(
+        return self._redeem(code, code_verifier, nonce) or StudentGrant(
             who.student_id, who.class_id, who.class_session_id, int(self._clock()) + self._expires_in)
 
-    def teacher_login_url(self, state: str, code_challenge: str) -> str:
-        return self.student_login_url(state, code_challenge)  # 假的 router 沒有登入頁，兩種登入一樣直接回 callback
+    def teacher_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
+        # 假的 router 沒有登入頁，兩種登入一樣直接回 callback
+        return self.student_login_url(state, code_challenge, nonce)
 
-    def exchange_teacher_code(self, code: str, code_verifier: str) -> TeacherGrant | LoginFailure:
-        return self._redeem(code, code_verifier) or self.teacher_login_as
+    def exchange_teacher_code(self, code: str, code_verifier: str, nonce: str) -> TeacherGrant | LoginFailure:
+        return self._redeem(code, code_verifier, nonce) or self.teacher_login_as
 
     def teacher_classes(self, user_id: int) -> ManagedClasses | Refusal:
         if self.classes_down:

@@ -301,3 +301,33 @@ def test_a_changed_student_cookie_is_signed_out(site) -> None:
     response = site.get("/api/student", headers={"Cookie": f"road_test_student={other}.{signature}"})
 
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize("login", ["/auth/student/login", "/auth/teacher/login"])
+def test_each_sign_in_sends_a_new_nonce_and_keeps_it_in_the_pending_cookie(client, login: str) -> None:
+    """router ADR 0110：nonce 至少 128 個隨機位元，和 state、PKCE verifier 放在同一張登入途中的 cookie。"""
+    nonces = []
+    for _ in range(2):
+        response = client.get(login, follow_redirects=False)
+        query = parse_qs(urlsplit(response.headers["location"]).query)
+        pending = cookie_payload(set_cookie(response, "road_test_login"))
+        assert query["nonce"] == [pending["nonce"]], "授權請求送出的 nonce 就是記下來的那一個"
+        assert {"state", "verifier"} <= pending.keys()
+        assert len(base64.urlsafe_b64decode(pending["nonce"] + "==")) >= 16
+        nonces.append(pending["nonce"])
+
+    assert nonces[0] != nonces[1], "每次登入都是新的 nonce"
+
+
+def test_a_saved_pending_sign_in_cannot_be_used_again(site) -> None:
+    """登入途中的 cookie 只用一次：瀏覽器把用過的那張留下來再送，也登入不了。"""
+    response, query = start(site)
+    pending = set_cookie(response, "road_test_login").split(";")[0]
+    params = {"code": query["code"], "state": query["state"]}
+    assert site.get("/auth/callback", params=params).headers["location"] == "/brief"
+    site.cookies.clear()
+
+    again = site.get("/auth/callback", params=params, headers={"Cookie": pending})
+
+    assert not set_cookie(again, "road_test_student")
+    assert "沒有完成" in notice_after(site, again)
