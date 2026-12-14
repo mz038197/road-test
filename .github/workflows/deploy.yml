@@ -1,33 +1,43 @@
-# push 到 main 就部署到 Fly.io。需要 repo secret FLY_API_TOKEN（flyctl tokens create deploy 產生）。
+# main 上的「測試」workflow（pytest 和前端測試）全部通過後，部署那個 commit 到 Fly.io。
+# 手動執行（workflow_dispatch）時，先呼叫 test.yml 跑一樣的測試，通過才部署。
+# 需要 repo secret FLY_API_TOKEN（flyctl tokens create deploy 產生）。
 name: 部署到 Fly.io
 
 on:
-  push:
+  workflow_run:
+    workflows: [測試]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
-concurrency:
-  group: deploy
-  cancel-in-progress: false
-
 jobs:
+  # 只在手動部署時跑；push 到 main 的測試已經在 test.yml 跑過
   test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: uv sync --locked
-      - run: uv run pytest
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: node --test "tests/js/*.test.js"
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/test.yml
 
   deploy:
     needs: test
+    # 測試沒過、或測試是 PR 觸發的，就不部署。
+    # test job 在 workflow_run 時會跳過，所以要 !cancelled()，deploy 才會判斷下面的條件。
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'workflow_dispatch' && needs.test.result == 'success') ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push')
+      )
+    # concurrency 放在 job 上：被跳過的 run（測試失敗）不進佇列，
+    # 不會把排隊中、測試通過的 commit 擠掉
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 部署測試通過的那個 commit，不是 main 最新的 commit
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@master
       - run: flyctl deploy --remote-only
         env:

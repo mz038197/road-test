@@ -1,13 +1,21 @@
 ## Tests
 
-Run the tests on your machine with the same commands as CI (`.github/workflows/test.yml`):
+Run the tests on your machine with the same commands as CI (`.github/workflows/test.yml`).
+
+pytest:
 
 ```
 uv sync --locked
 uv run pytest
 ```
 
-The tests need no secrets and no environment variables. CI runs them on each pull request and on each push to `main`. The front-end tests are separate: `node --test "tests/js/*.test.js"` (Node 18 or later). CI runs them only in `deploy.yml`.
+Front-end tests (use Node 22, the same as CI; the glob needs Node 21 or later):
+
+```
+node --test "tests/js/*.test.js"
+```
+
+The tests need no secrets and no environment variables. CI runs them as two separate checks, `pytest` and `frontend`, on each pull request and on each push to `main`. `deploy.yml` deploys a `main` commit only after both checks pass on that commit. A manual deploy runs the same tests first.
 
 ## Agent skills
 

@@ -1,16 +1,20 @@
-# PR 和 push 到 main 時用 uv 跑 pytest。不用任何 secret，也不部署（部署在 deploy.yml）。
+# PR 和 push 到 main 時跑測試：pytest（用 uv）和前端測試（node --test），兩個是分開的檢查。
+# 不用任何 secret，也不部署。deploy.yml 等這個 workflow 在 main 上通過才部署；
+# 手動部署時 deploy.yml 用 workflow_call 呼叫這個 workflow。
 name: 測試
 
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: test-${{ github.ref }}
+  # 被 deploy.yml 呼叫時用自己的 group，不跟 push 到 main 的那一輪排隊
+  group: test-${{ github.event_name == 'workflow_dispatch' && 'dispatch' || github.ref }}
   # PR 有新 commit 時停掉舊的；main 上每次合併都跑完
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -22,3 +26,12 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked
       - run: uv run pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test "tests/js/*.test.js"
