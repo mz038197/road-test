@@ -27,11 +27,13 @@ ENV = {"VCR_URL": "https://router.test/", "VCR_OAUTH_CLIENT_ID": "road-test", "V
        "ROAD_TEST_PUBLIC_URL": "https://site.test/"}
 REFUSED, UNAVAILABLE = LoginFailure("refused"), LoginFailure("unavailable")
 EXP = int(time.time()) + 5400  # 這堂課的結束時間
-NONCE = "n-0S6_WzA2Mj"  # 範例 student-claims.json 的 nonce：這次登入記下的 nonce
 
 
 def sample(folder: str, name: str) -> dict:
     return json.loads((CONTRACTS / folder / f"{name}.json").read_text(encoding="utf-8"))
+
+
+NONCE = sample("id-token", "student-claims")["nonce"]  # 這次登入記下的 nonce
 
 
 def student_token(key=RSA_KEY, kid: str = "k1", alg: str = "RS256", **changes) -> str:

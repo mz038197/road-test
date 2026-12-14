@@ -31,11 +31,13 @@ RSA_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 EC_KEY = ec.generate_private_key(ec.SECP256R1())
 OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 REFUSED, UNAVAILABLE = LoginFailure("refused"), LoginFailure("unavailable")
-NONCE = "n-0S6_WzA2Mj"  # 範例 teacher-claims.json 的 nonce：這次登入記下的 nonce
 
 
 def sample(folder: str, name: str) -> dict:
     return json.loads((CONTRACTS / folder / f"{name}.json").read_text(encoding="utf-8"))
+
+
+NONCE = sample("id-token", "teacher-claims")["nonce"]  # 這次登入記下的 nonce
 
 
 def public_jwk(key, kid: str, alg: str) -> dict:
