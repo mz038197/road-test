@@ -1,0 +1,24 @@
+# PR 和 push 到 main 時用 uv 跑 pytest。不用任何 secret，也不部署（部署在 deploy.yml）。
+name: 測試
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  # PR 有新 commit 時停掉舊的；main 上每次合併都跑完
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run pytest
