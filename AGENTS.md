@@ -1,3 +1,14 @@
+## Tests
+
+Run the tests on your machine with the same commands as CI (`.github/workflows/test.yml`):
+
+```
+uv sync --locked
+uv run pytest
+```
+
+The tests need no secrets and no environment variables. CI runs them on each pull request and on each push to `main`. The front-end tests are separate: `node --test "tests/js/*.test.js"` (Node 18 or later). CI runs them only in `deploy.yml`.
+
 ## Agent skills
 
 ### Issue tracker
