@@ -10,10 +10,6 @@ on:
     branches: [main]
   workflow_dispatch:
 
-concurrency:
-  group: deploy
-  cancel-in-progress: false
-
 jobs:
   # 只在手動部署時跑；push 到 main 的測試已經在 test.yml 跑過
   test:
@@ -22,14 +18,20 @@ jobs:
 
   deploy:
     needs: test
-    # 測試沒過、或測試是 PR 觸發的，就不部署
+    # 測試沒過、或測試是 PR 觸發的，就不部署。
+    # test job 在 workflow_run 時會跳過，所以要 !cancelled()，deploy 才會判斷下面的條件。
     if: >-
-      always() && (
+      !cancelled() && (
         (github.event_name == 'workflow_dispatch' && needs.test.result == 'success') ||
         (github.event_name == 'workflow_run' &&
          github.event.workflow_run.conclusion == 'success' &&
          github.event.workflow_run.event == 'push')
       )
+    # concurrency 放在 job 上：被跳過的 run（測試失敗）不進佇列，
+    # 不會把排隊中、測試通過的 commit 擠掉
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
