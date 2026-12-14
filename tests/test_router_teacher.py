@@ -31,11 +31,13 @@ RSA_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 EC_KEY = ec.generate_private_key(ec.SECP256R1())
 OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 REFUSED, UNAVAILABLE = LoginFailure("refused"), LoginFailure("unavailable")
-NONCE = "n-0S6_WzA2Mj"  # 範例 teacher-claims.json 的 nonce：這次登入記下的 nonce
 
 
 def sample(folder: str, name: str) -> dict:
     return json.loads((CONTRACTS / folder / f"{name}.json").read_text(encoding="utf-8"))
+
+
+NONCE = sample("id-token", "teacher-claims")["nonce"]  # 這次登入記下的 nonce
 
 
 def public_jwk(key, kid: str, alg: str) -> dict:
@@ -163,6 +165,18 @@ def test_unknown_key_ids_do_not_hammer_the_router() -> None:
         assert router.exchange_teacher_code("c", "v", NONCE) == REFUSED
 
     assert http.count("/oauth/jwks") == 1
+
+
+def test_each_unknown_key_id_is_fetched_at_most_once_a_minute() -> None:
+    """router 合約：同一個不認得的 kid 一分鐘內最多重抓一次 JWKS。兩個 kid 輪流來也一樣。"""
+    http = Http()
+    router = http.router()
+
+    for kid in ("unknown-a", "unknown-b", "unknown-a", "unknown-b"):
+        http.token = id_token(kid=kid)
+        assert router.exchange_teacher_code("c", "v", NONCE) == REFUSED
+
+    assert http.count("/oauth/jwks") == 2
 
 
 @pytest.mark.parametrize("change", [
