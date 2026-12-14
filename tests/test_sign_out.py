@@ -275,3 +275,15 @@ def test_the_site_asks_both_checks_with_the_sid_of_each_cookie(data_dir, fake) -
 
     assert {"path": "/internal/teacher-classes", "user_id": 42, "sid": TEACHER.sid} in asked
     assert {"path": "/internal/student-check", "student_id": 1234, "class_session_id": 789, "sid": STUDENT_SID} in asked
+
+
+@pytest.mark.parametrize("path", ["/api/teacher/classes", "/api/submissions/1"])
+def test_one_request_asks_teacher_classes_once(site, fake, monkeypatch, path: str) -> None:
+    sign_in_teacher(site)
+    asked: list[int] = []
+    ask = fake.teacher_classes
+    monkeypatch.setattr(fake, "teacher_classes", lambda user_id, sid: asked.append(sid) or ask(user_id, sid))
+
+    site.get(path)
+
+    assert asked == [TEACHER.sid]

@@ -53,6 +53,7 @@ STUDENT_ACTIONS = '<p><a class="button" href="/brief">進入路考</a></p>'
 TEACHER_ENTRY = '<a href="/admin">進入後台</a>'  # 首頁標題列右上角，只有老師 cookie 有效時才放進頁面
 KIND_NAMES = {"mock": "模擬路考", "final": "正式路考"}
 TRAINING_VIDEO = "0016E5"  # 訓練影片，在路考資料夾的 videos/ 裡；不會出現在路考裡
+_NOT_ASKED = object()  # 這次請求還沒問過 Teacher Classes
 VIDEO_URL_HOURS = 6  # 路考影片網址幾小時後失效（結果頁每次拿成績都會拿到新的網址）
 NOT_OPEN = "這一班還沒開放路考"  # 班級還沒建立組別時學生看到的
 STUDENTS_ONLY = "只有學生能交件。老師沒有組別，要示範交件請用邀請碼以學生身分登入。"
@@ -186,15 +187,25 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         expires = int(clock()) + VIDEO_URL_HOURS * 3600
         return f"/api/submissions/{row['id']}/video?e={expires}&t={video_signature(row, expires)}"
 
+    def asked_teacher_classes(request: Request) -> tuple[TeacherSession, ManagedClasses | Refusal] | None:
+        """老師 cookie 和 Teacher Classes 的回答（帶 sid，通過的留 60 秒，router ADR 0114）。沒有老師 cookie 時是 None。
+        一次請求只問 router 一次。router 拒絕（包括 signed_out）時，這次的回應清掉老師 cookie；router 連不上時 cookie 留著。"""
+        asked = getattr(request.state, "teacher_classes", _NOT_ASKED)
+        if asked is _NOT_ASKED:
+            session = teacher_cookie.read(request)
+            asked = None if session is None else (session, router.teacher_classes(session.user_id, session.sid))
+            if asked is not None and isinstance(asked[1], Refusal) and not asked[1].is_outage:
+                request.state.teacher_refused = True
+            request.state.teacher_classes = asked
+        return asked
+
     def signed_in_teacher(request: Request) -> TeacherSession | None:
-        """登入的老師：老師 cookie 加 Teacher Classes（帶 sid，通過的留 60 秒，router ADR 0114）。
-        router 拒絕（包括 signed_out）就當成沒登入，這次的回應清掉老師 cookie；router 連不上時照舊算登入，cookie 留著。"""
-        session = teacher_cookie.read(request)
-        if session is None:
+        """登入的老師：老師 cookie 加 Teacher Classes。router 拒絕就當成沒登入；router 連不上時照舊算登入。"""
+        asked = asked_teacher_classes(request)
+        if asked is None:
             return None
-        answer = router.teacher_classes(session.user_id, session.sid)
+        session, answer = asked
         if isinstance(answer, Refusal) and not answer.is_outage:
-            request.state.teacher_refused = True
             return None
         return session
 
@@ -202,24 +213,27 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         return HTTPException(401, NOTICES["login_required"], headers={NOTICE_HEADER: "login_required"})
 
     def teacher(request: Request) -> TeacherSession:
-        """老師只看網站自己簽章的老師 cookie；學生 cookie 和 Authorization 標頭都進不了後台。"""
+        """老師要有網站自己簽章的老師 cookie，Teacher Classes 也要接受它；學生 cookie 和 Authorization 標頭都進不了後台。"""
         session = signed_in_teacher(request)
         if session is None:
             raise not_signed_in()
         return session
 
-    def classes_of(request: Request, session: TeacherSession) -> ManagedClasses:
-        answer = router.teacher_classes(session.user_id, session.sid)
+    def classes_of(request: Request) -> ManagedClasses:
+        """登入老師能管理的班級：用這次請求已經問過的 Teacher Classes 回答。"""
+        session_and_answer = asked_teacher_classes(request)
+        if session_and_answer is None:
+            raise not_signed_in()
+        answer = session_and_answer[1]
         if isinstance(answer, Refusal):
             if answer.is_outage:
                 raise HTTPException(503, answer.message)
-            request.state.teacher_refused = True
             raise not_signed_in()
         return answer
 
     def managed(request: Request, session: TeacherSession = Depends(teacher)) -> ManagedClasses:
         """router 的 teacher-classes 說這位老師能管哪些班級（admin 是所有班級）；一個都沒有就不能用後台。"""
-        answer = classes_of(request, session)
+        answer = classes_of(request)
         if not answer.is_admin and not answer.classes:
             raise HTTPException(403, "你沒有可管理的班級")
         return answer
@@ -334,10 +348,10 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
             return Viewer(member=membership(student(request))[1])
         who = identify(request)
         return Viewer(member=membership(who)[1] if isinstance(who, Identity) else None,
-                      classes=frozenset(c.id for c in classes_of(request, session).classes))
+                      classes=frozenset(c.id for c in classes_of(request).classes))
 
-    def visible(sid: int, who: Viewer):
-        row = store.get(sid)
+    def visible(submission_id: int, who: Viewer):
+        row = store.get(submission_id)
         if row is None or not who.can_see_row(row):
             raise HTTPException(404, "找不到這次路考。")
         return row

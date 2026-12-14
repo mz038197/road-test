@@ -11,13 +11,13 @@
 
 ## 跟著 Router Sign-in 登出（VC-236）
 
-router 的 ADR 0114 定了一條規則：網站的登入跟著 router 的 Router Sign-in。Router Sign-in 結束時，每個網站在 60 秒內登出。老師在一個網站按「登出」，Router Sign-in 也結束。路考網站的老師登入照這條規則改：
+router 的 ADR 0114 定了一條規則：網站的登入跟著 Router Sign-in。Router Sign-in 結束時，每個網站在 60 秒內登出。老師在一個網站按「登出」，Router Sign-in 也結束。路考網站的老師登入照這條規則改：
 
 - **cookie 記 sid**：老師 ID token 有 `sid`，也就是做出這張 token 的 Router Sign-in。路考網站把 `sid` 放進自己簽章的老師 cookie，和 user id 放在一起。沒有 `sid` 的舊 cookie 當成沒登入，老師重新登入一次。
 - **每個用到老師 cookie 的地方都問 Teacher Classes**：後台、後台 API、首頁的「進入後台」、委託頁、下載、結果頁和標題列都一樣。請求帶 `sid`。通過的結果留 60 秒，用 user id 和 `sid` 當索引。
-- **被拒時清 cookie**：只要原因不是 router 連不上，路考網站就清掉老師 cookie。原因包括 `signed_out`（Router Sign-in 已結束）和 `not_a_teacher`。API 回 401 和 `login_required`，頁面當成沒登入。router 連不上時，老師 cookie 留著，後台 API 回 503。
+- **被拒時清 cookie**：只要原因不是 router 連不上，路考網站就清掉老師 cookie。原因包括 `signed_out`（Router Sign-in 已結束）和 `not_a_teacher`。API 回 401 和 `login_required`。頁面當成沒登入。router 連不上時，老師 cookie 留著，後台 API 回 503。
 - **cookie 沒有期限**：老師 cookie 沒有 `Max-Age`，關瀏覽器就沒了。網站自己不再算 12 小時。真正的期限是 Router Sign-in 的期限（最多 2 小時），router 用 `signed_out` 告訴網站。
-- **登出到 router**：`POST /auth/logout` 清掉老師、學生和登入途中的所有 cookie，再用 303 把瀏覽器送到 router 的 end-session endpoint（`{VCR_URL}/oauth/logout`，帶 `client_id` 和 `post_logout_redirect_uri`）。router 結束 Router Sign-in，再送到 Google 登出，不回路考網站。這個網址和 discovery 的 `end_session_endpoint` 一樣；路考網站不讀 discovery，照其他 router 網址的做法，用 `VCR_URL` 組出來。Origin 檢查照舊。
+- **登出到 router**：`POST /auth/logout` 清掉老師、學生和登入途中的所有 cookie，再用 303 把瀏覽器送到 router 的 end-session endpoint（`{VCR_URL}/oauth/logout`，帶 `client_id` 和 `post_logout_redirect_uri`）。router 結束 Router Sign-in，再送到 Google 登出，不回路考網站。這個網址和 discovery 的 `end_session_endpoint` 一樣。路考網站不讀 discovery。它照其他 router 網址的做法，用 `VCR_URL` 組出這個網址。Origin 檢查照舊。
 
 ## 考慮過的做法
 
