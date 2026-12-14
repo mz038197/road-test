@@ -1,8 +1,9 @@
 """真的 router 的學生登入（`openid student`，road-test ADR 0004）：對照 token 交換和 Student ID Token 的回應範例。
 
-tests/contracts/oauth-token/student-accepted.json 和 id-token/student-claims.json 從
-vans_coding_router 的 docs/contracts 複製（router commit 930679b）。測試用自己簽的 token、iat 和 exp 取代範例裡的值。
-ID token 的驗法和老師的一樣（JWKS、RS256／ES256、kid），那些情況在 test_router_teacher.py 也有測。
+tests/contracts/oauth-token/student-accepted.json 從 vans_coding_router 的 docs/contracts 複製（router commit 930679b），
+id-token/student-claims.json 和 teacher-claims.json 從 router commit 3736716 複製（有 nonce，router ADR 0110）。
+測試用自己簽的 token、iat 和 exp 取代範例裡的值。ID token 的驗法和老師的一樣（JWKS、RS256／ES256、kid、iat、nonce），
+那些情況在 test_router_teacher.py 也有測。
 """
 import base64
 import json
@@ -30,6 +31,9 @@ EXP = int(time.time()) + 5400  # 這堂課的結束時間
 
 def sample(folder: str, name: str) -> dict:
     return json.loads((CONTRACTS / folder / f"{name}.json").read_text(encoding="utf-8"))
+
+
+NONCE = sample("id-token", "student-claims")["nonce"]  # 這次登入記下的 nonce
 
 
 def student_token(key=RSA_KEY, kid: str = "k1", alg: str = "RS256", **changes) -> str:
@@ -60,21 +64,21 @@ class Http:
         return router_from_env(env, transport=httpx.MockTransport(self))
 
 
-def test_the_login_url_asks_the_router_for_openid_student_with_pkce() -> None:
-    url = urlsplit(Http().router().student_login_url("the-state", "the-challenge"))
+def test_the_login_url_asks_the_router_for_openid_student_with_pkce_and_a_nonce() -> None:
+    url = urlsplit(Http().router().student_login_url("the-state", "the-challenge", "the-nonce"))
     query = {k: v[0] for k, v in parse_qs(url.query).items()}
 
     assert f"{url.scheme}://{url.netloc}{url.path}" == "https://router.test/oauth/authorize"
     assert query == {"response_type": "code", "client_id": "road-test", "scope": "openid student",
                      "redirect_uri": "https://site.test/auth/callback", "state": "the-state",
-                     "code_challenge": "the-challenge", "code_challenge_method": "S256"}
+                     "code_challenge": "the-challenge", "code_challenge_method": "S256", "nonce": "the-nonce"}
 
 
 @pytest.mark.parametrize("key, alg", [(RSA_KEY, "RS256"), (EC_KEY, "ES256")])
 def test_the_code_is_exchanged_for_a_verified_student_until_the_end_of_the_class(key, alg) -> None:
     http = Http(token=student_token(key, alg=alg), keys=[public_jwk(key, "k1", alg)])
 
-    grant = http.router().exchange_student_code("the-code", "the-verifier")
+    grant = http.router().exchange_student_code("the-code", "the-verifier", NONCE)
 
     assert grant == StudentGrant(student_id=1234, class_id=56, class_session_id=789, expires=EXP)
     request = next(r for r in http.asked if r.url.path == "/oauth/token")
@@ -94,7 +98,7 @@ def test_client_credentials_survive_the_routers_decoding(client_id: str, secret:
     http = Http(token=student_token(aud=client_id))
     env = {**ENV, "VCR_OAUTH_CLIENT_ID": client_id, "VCR_OAUTH_CLIENT_SECRET": secret}
 
-    assert isinstance(http.router(env).exchange_student_code("the-code", "the-verifier"), StudentGrant)
+    assert isinstance(http.router(env).exchange_student_code("the-code", "the-verifier", NONCE), StudentGrant)
 
     request = next(r for r in http.asked if r.url.path == "/oauth/token")
     scheme, _, encoded = request.headers["Authorization"].partition(" ")
@@ -106,7 +110,7 @@ def test_client_credentials_survive_the_routers_decoding(client_id: str, secret:
 def test_a_code_the_router_refuses_is_a_failed_login() -> None:
     http = Http(token=httpx.Response(400, json=sample("oauth-token", "invalid-grant")))
 
-    assert http.router().exchange_student_code("used-code", "v") == REFUSED
+    assert http.router().exchange_student_code("used-code", "v", NONCE) == REFUSED
 
 
 @pytest.mark.parametrize("token", [
@@ -121,20 +125,29 @@ def test_a_code_the_router_refuses_is_a_failed_login() -> None:
     pytest.param(lambda: student_token(class_session_id=None), id="no-class-session"),
     pytest.param(lambda: student_token(class_session_id="789"), id="class-session-not-an-integer"),
     pytest.param(lambda: student_token(kid="unknown"), id="unknown-key-id"),
+    pytest.param(lambda: student_token(iat=None), id="no-issued-at"),
+    pytest.param(lambda: student_token(iat=int(time.time()) + 3600), id="issued-in-the-future"),
+    pytest.param(lambda: student_token(nonce=None), id="no-nonce"),
+    pytest.param(lambda: student_token(nonce="another-sign-in"), id="nonce-of-another-sign-in"),
     pytest.param(lambda: "not.a.token", id="garbage"),
 ])
 def test_a_student_id_token_that_does_not_verify_is_a_failed_login(token, caplog) -> None:
-    assert Http(token=token()).router().exchange_student_code("the-code", "v") == REFUSED
+    assert Http(token=token()).router().exchange_student_code("the-code", "v", NONCE) == REFUSED
     assert any(r.levelno >= logging.ERROR for r in caplog.records), "要留一筆 ERROR，維運才知道"
-    assert "the-code" not in caplog.text
+    for secret in ("the-code", NONCE, "another-sign-in"):
+        assert secret not in caplog.text, "記錄不帶授權碼和 nonce"
+
+
+def test_the_same_token_does_not_sign_in_a_student_whose_sign_in_has_another_nonce() -> None:
+    assert Http().router().exchange_student_code("the-code", "v", "the-nonce-of-this-sign-in") == REFUSED
 
 
 def test_a_teacher_id_token_is_not_a_student_login() -> None:
     """老師的 ID token 沒有課堂：不能拿來當學生登入。"""
-    teacher = {**sample("id-token", "claims"), "iat": int(time.time()), "exp": EXP}
+    teacher = {**sample("id-token", "teacher-claims"), "aud": "road-test", "iat": int(time.time()), "exp": EXP}
     token = jwt.encode(teacher, RSA_KEY, algorithm="RS256", headers={"kid": "k1"})
 
-    assert Http(token=token).router().exchange_student_code("the-code", "v") == REFUSED
+    assert Http(token=token).router().exchange_student_code("the-code", "v", NONCE) == REFUSED
 
 
 @pytest.mark.parametrize("answer", [
@@ -146,7 +159,7 @@ def test_a_teacher_id_token_is_not_a_student_login() -> None:
     httpx.ReadTimeout("too slow"),
 ])
 def test_a_router_that_cannot_complete_the_exchange_is_unavailable(answer, caplog) -> None:
-    assert Http(token=answer).router().exchange_student_code("the-code", "the-verifier") == UNAVAILABLE
+    assert Http(token=answer).router().exchange_student_code("the-code", "the-verifier", NONCE) == UNAVAILABLE
     logged = " ".join(r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR)
     assert logged, "要留一筆 ERROR，維運才知道登入壞了"
     for secret in (SECRET, "the-code", "the-verifier"):

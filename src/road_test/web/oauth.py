@@ -1,4 +1,5 @@
-"""路考網站這個 OAuth Client：到 router 登入、用授權碼換 ID token 並驗過（road-test ADR 0003、0004，router ADR 0094、0109）。
+"""路考網站這個 OAuth Client：到 router 登入、用授權碼換 ID token 並驗過（road-test ADR 0003、0004，router ADR 0094、0109、
+0110）。驗法照 router 的 docs/contracts/id-token/README.md「How a Partner Service checks an ID token」。
 
   VCR_URL                  router 的網址，見 router_client.py
   VCR_OAUTH_CLIENT_ID      在 router 登記的 client id，預設 road-test
@@ -8,6 +9,7 @@
 
 學生走 `openid student`、老師走 `openid teacher`：router 只回 ID token，不回金鑰，也不回 refresh token。
 """
+import hmac
 import logging
 import time
 from collections.abc import Mapping
@@ -23,8 +25,9 @@ DEFAULT_CLIENT_ID = "road-test"
 DEFAULT_PUBLIC_URL = "https://lukao.vanscoding.com"
 CALLBACK_PATH = "/auth/callback"
 ID_TOKEN_ALGORITHMS = ("RS256", "ES256")  # router 的簽章金鑰只會是這兩種（router 的 oauth_signing.py）
-CLOCK_SKEW_SECONDS = 30  # 容許 router 和網站的時鐘差幾秒
+CLOCK_SKEW_SECONDS = 30  # 容許 router 和網站的時鐘差幾秒（router 的規則是最多 60 秒）
 JWKS_RETRY_SECONDS = 60
+MISSING_KIDS_KEPT = 100  # 記住幾個找不到的 kid；不讓亂給的 kid 把記憶體撐大
 
 log = logging.getLogger(__name__)  # road_test 底下的 ERROR 會送到 vans-signals（signals.py）
 
@@ -65,7 +68,7 @@ UNAVAILABLE_LOGIN = LoginFailure(UNAVAILABLE_REASON)
 
 
 def _bad_token(why: str) -> LoginFailure:
-    log.error("ID token 驗證失敗：%s", why)  # 不記 token 內容
+    log.error("ID token 驗證失敗：%s", why)  # 不記 token 內容，也不記 nonce
     return REFUSED
 
 
@@ -78,7 +81,7 @@ class OAuthClient:
         self._redirect_uri = public_url.rstrip("/") + CALLBACK_PATH
         self._http = httpx.Client(transport=transport, timeout=TIMEOUT_SECONDS)
         self._jwks: dict[str, dict] = {}  # kid → router 的公鑰
-        self._missing_kid: tuple[str, float] | None = None
+        self._missing_kids: dict[str, float] = {}  # 找不到的 kid → 什麼時候以後可以再抓 JWKS
 
     @classmethod
     def from_env(cls, env: Mapping[str, str], *, transport: httpx.BaseTransport | None = None) -> "OAuthClient":
@@ -89,17 +92,17 @@ class OAuthClient:
                    setting("VCR_OAUTH_CLIENT_SECRET"), public_url_from_env(env),
                    transport=transport)
 
-    def _login_url(self, scope: str, state: str, code_challenge: str) -> str:
+    def _login_url(self, scope: str, state: str, code_challenge: str, nonce: str) -> str:
         query = urlencode({"response_type": "code", "client_id": self._client_id, "scope": scope,
                            "redirect_uri": self._redirect_uri, "state": state,
-                           "code_challenge": code_challenge, "code_challenge_method": "S256"})
+                           "code_challenge": code_challenge, "code_challenge_method": "S256", "nonce": nonce})
         return f"{self._router_url}/oauth/authorize?{query}"
 
-    def student_login_url(self, state: str, code_challenge: str) -> str:
-        return self._login_url("openid student", state, code_challenge)
+    def student_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
+        return self._login_url("openid student", state, code_challenge, nonce)
 
-    def teacher_login_url(self, state: str, code_challenge: str) -> str:
-        return self._login_url("openid teacher", state, code_challenge)
+    def teacher_login_url(self, state: str, code_challenge: str, nonce: str) -> str:
+        return self._login_url("openid teacher", state, code_challenge, nonce)
 
     def _redeem(self, code: str, code_verifier: str) -> httpx.Response | LoginFailure:
         try:
@@ -119,8 +122,9 @@ class OAuthClient:
             return UNAVAILABLE_LOGIN
         return response
 
-    def _id_token_claims(self, code: str, code_verifier: str, required: tuple[str, ...]) -> dict | LoginFailure:
-        """換 ID token，驗簽章（router 的 JWKS）、issuer、audience、到期，回傳裡面的 claims。學生和老師用同一套驗法。"""
+    def _id_token_claims(self, code: str, code_verifier: str, nonce: str,
+                         required: tuple[str, ...]) -> dict | LoginFailure:
+        """換 ID token，驗簽章（router 的 JWKS）、issuer、audience、時間和 nonce，回傳裡面的 claims。學生和老師用同一套驗法。"""
         response = self._redeem(code, code_verifier)
         if isinstance(response, LoginFailure):
             return response
@@ -131,11 +135,12 @@ class OAuthClient:
         if not isinstance(token, str) or not token:
             log.error("OAuth token 的回應不符合合約")
             return UNAVAILABLE_LOGIN
-        return self._verify(token, required)
+        return self._verify(token, nonce, required)
 
-    def exchange_student_code(self, code: str, code_verifier: str) -> StudentGrant | LoginFailure:
-        """`openid student`：Student ID Token 說的學生和課堂，到期是 ID token 的 exp（ADR 0004）。"""
-        claims = self._id_token_claims(code, code_verifier, ("class_id", "class_session_id"))
+    def exchange_student_code(self, code: str, code_verifier: str, nonce: str) -> StudentGrant | LoginFailure:
+        """`openid student`：Student ID Token 說的學生和課堂，到期是 ID token 的 exp（ADR 0004）。
+        nonce 是這次登入記下的，ID token 的 nonce 要跟它一樣。"""
+        claims = self._id_token_claims(code, code_verifier, nonce, ("class_id", "class_session_id"))
         if isinstance(claims, LoginFailure):
             return claims
         subject, class_id, session_id = claims["sub"], claims["class_id"], claims["class_session_id"]
@@ -143,9 +148,9 @@ class OAuthClient:
             return _bad_token("sub、class_id 或 class_session_id 不符合合約")
         return StudentGrant(int(subject), class_id, session_id, int(claims["exp"]))
 
-    def exchange_teacher_code(self, code: str, code_verifier: str) -> TeacherGrant | LoginFailure:
-        """`openid teacher`：ID token 說的老師的 user id 和顯示名稱。"""
-        claims = self._id_token_claims(code, code_verifier, ())
+    def exchange_teacher_code(self, code: str, code_verifier: str, nonce: str) -> TeacherGrant | LoginFailure:
+        """`openid teacher`：ID token 說的老師的 user id 和顯示名稱。nonce 的驗法和學生的一樣。"""
+        claims = self._id_token_claims(code, code_verifier, nonce, ())
         if isinstance(claims, LoginFailure):
             return claims
         subject, name = claims["sub"], claims.get("name", "")
@@ -153,7 +158,7 @@ class OAuthClient:
             return _bad_token("sub 或 name 不符合合約")
         return TeacherGrant(int(subject), name)
 
-    def _verify(self, token: str, required: tuple[str, ...]) -> dict | LoginFailure:
+    def _verify(self, token: str, nonce: str, required: tuple[str, ...]) -> dict | LoginFailure:
         try:
             header = jwt.get_unverified_header(token)
         except jwt.InvalidTokenError as e:
@@ -167,18 +172,22 @@ class OAuthClient:
         if jwk is None or jwk.get("alg") != alg:  # 演算法看 JWKS 登記的，不照 token 自己說的
             return _bad_token("JWKS 沒有對應的金鑰")
         try:
-            return jwt.decode(token, jwt.PyJWK(jwk, alg).key, algorithms=[alg], audience=self._client_id,
-                              issuer=self._router_url, leeway=CLOCK_SKEW_SECONDS,
-                              options={"require": ["exp", "iss", "aud", "sub", *required]})
+            claims = jwt.decode(token, jwt.PyJWK(jwk, alg).key, algorithms=[alg], audience=self._client_id,
+                                issuer=self._router_url, leeway=CLOCK_SKEW_SECONDS,
+                                options={"require": ["exp", "iat", "iss", "aud", "sub", "nonce", *required]})
         except (jwt.InvalidTokenError, jwt.PyJWKError) as e:
             return _bad_token(type(e).__name__)
+        got = claims["nonce"]
+        if not isinstance(got, str) or not hmac.compare_digest(got.encode(), nonce.encode()):
+            return _bad_token("nonce 跟這次登入的不一樣")  # 別次登入的 ID token
+        return claims
 
     def _signing_key(self, kid: str) -> dict | None | LoginFailure:
-        """這個 kid 的公鑰；沒看過就重抓 JWKS（router 換金鑰），找不到的 kid 一分鐘內不重抓。"""
+        """這個 kid 的公鑰；沒看過就重抓 JWKS（router 換金鑰），同一個找不到的 kid 一分鐘內不重抓。"""
         if kid in self._jwks:
             return self._jwks[kid]
         now = time.monotonic()
-        if self._missing_kid and self._missing_kid[0] == kid and now < self._missing_kid[1]:
+        if now < self._missing_kids.get(kid, now):
             return None
         try:
             response = self._http.get(f"{self._router_url}/oauth/jwks")
@@ -193,8 +202,15 @@ class OAuthClient:
             log.error("JWKS 的回應不符合合約")
             return UNAVAILABLE_LOGIN
         if kid not in self._jwks:
-            self._missing_kid = (kid, now + JWKS_RETRY_SECONDS)
+            self._remember_missing(kid, now)
         return self._jwks.get(kid)
+
+    def _remember_missing(self, kid: str, now: float) -> None:
+        """記下這個 kid 一分鐘內不重抓。過期的先丟掉；還是太多就丟最舊的。"""
+        self._missing_kids = {k: until for k, until in self._missing_kids.items() if now < until}
+        while len(self._missing_kids) >= MISSING_KIDS_KEPT:
+            del self._missing_kids[next(iter(self._missing_kids))]
+        self._missing_kids[kid] = now + JWKS_RETRY_SECONDS
 
 
 def _error_code(response: httpx.Response) -> str:
