@@ -44,7 +44,7 @@ docs/alignment.md   兩場路考的影片怎麼對齊、怎麼轉成 MP4
 ```powershell
 uv sync
 uv run pytest
-node --test "tests/js/*.test.js"   # 前端播放邏輯（Node 18 以上）
+node --test "tests/js/*.test.js"   # 前端播放邏輯（Node 22，跟 CI 一樣；glob 要 Node 21 以上）
 ```
 
 學生訓練程式要用 ultralytics，裝起來很大，另外放在 `train` 群組：
@@ -142,7 +142,7 @@ uv run make-answers --camvid <CamVid資料夾> --out <答案.json>
 
 ## 部署（Fly.io）
 
-網址：<https://lukao.vanscoding.com/>（Fly 原本的 <https://road-test.fly.dev/> 也還能用）。push 到 `main` 就由 GitHub Actions（`.github/workflows/deploy.yml`）跑測試、`flyctl deploy`。也可以在 Actions 頁面按「Run workflow」手動部署。
+網址：<https://lukao.vanscoding.com/>（Fly 原本的 <https://road-test.fly.dev/> 也還能用）。push 到 `main` 時，GitHub Actions 先跑「測試」workflow（`.github/workflows/test.yml`：pytest 和前端測試），全部通過後 `.github/workflows/deploy.yml` 才 `flyctl deploy` 那個 commit。也可以在 Actions 頁面按「Run workflow」手動部署，手動部署也會先跑一樣的測試。
 
 | 東西 | 在哪裡 |
 |---|---|
