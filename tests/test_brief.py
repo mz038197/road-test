@@ -97,7 +97,7 @@ def test_the_brief_page_has_the_steps_and_downloads(client) -> None:
 
     assert COLAB in page, "「在 Colab 開啟」要直接打開 GitHub 上 road-test repo main 的訓練筆記本"
     assert (STUDENT / "train_yolo_colab.ipynb").is_file(), "Colab 連結指的筆記本要在 repo 的 student/ 裡"
-    for link in ["/downloads/0016E5.mp4", "/downloads/train_yolo.py", "/downloads/label-sample.zip", "submit.html"]:
+    for link in ["/downloads/0016E5.mp4", "/downloads/train_yolo.py", "/downloads/label-sample.zip", "submit.html", "/check"]:
         assert f'href="{link}"' in page, f"委託頁要有連到 {link} 的連結"
     assert "Stretch" in page, "注意事項要提醒 Roboflow 匯出時不要選 Stretch"
     for name in ["car", "pedestrian", "bicyclist", "sign"]:

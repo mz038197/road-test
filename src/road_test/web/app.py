@@ -546,6 +546,12 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         return page_gate(request) or FileResponse(PAGES / "brief.html", media_type="text/html",
                                                   headers={"Cache-Control": "private, no-cache", "Vary": "Cookie"})
 
+    @app.get("/check")
+    def check(request: Request):
+        """標註檢查頁：登入規則和委託頁相同。檢查在瀏覽器裡跑，主機不收標註資料。"""
+        return page_gate(request) or FileResponse(PAGES / "check.html", media_type="text/html",
+                                                  headers={"Cache-Control": "private, no-cache", "Vary": "Cookie"})
+
     def signed_in(request: Request) -> Identity | TeacherSession:
         """下載要登入（學生或老師）：沒登入或登入失效回 401（失效時清 cookie），router 連不上回 503、不清 cookie。"""
         return signed_in_teacher(request) or require_student(request, identify(request))
