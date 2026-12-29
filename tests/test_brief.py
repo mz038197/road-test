@@ -1,9 +1,12 @@
 """委託頁 /brief：登入的學生從這裡下載訓練影片、訓練程式，再去交件頁交模型。"""
+import io
 import re
+import zipfile
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 import pytest
+import yaml
 
 from road_test.web.router import FakeRouter
 
@@ -51,6 +54,33 @@ def test_missing_training_video_says_so_in_chinese(client) -> None:
     assert "訓練影片" in response.json()["detail"], "找不到時要說是訓練影片不見了，請學生通知老師"
 
 
+def test_a_signed_in_student_can_download_the_label_sample(client) -> None:
+    response = client.get("/downloads/label-sample.zip")
+
+    assert response.status_code == 200, f"登入後就能下載標註資料小範例：{response.text}"
+    assert "attachment" in response.headers.get("content-disposition", ""), "按連結要直接存檔"
+    archive = zipfile.ZipFile(io.BytesIO(response.content))
+    names = archive.namelist()
+    data_files = [name for name in names if name.endswith("data.yaml")]
+    assert data_files, "範例要有資料檔 data.yaml"
+    data = yaml.safe_load(archive.read(data_files[0]))
+    class_names = set(data["names"].values() if isinstance(data["names"], dict) else data["names"])
+    assert class_names == {"car", "pedestrian", "bicyclist", "sign"}, "範例的類別名稱要剛好是四類"
+    assert any("/train/" in name.replace("\\", "/") or name.replace("\\", "/").startswith("train/") for name in names), (
+        "範例要有訓練分堆")
+    assert any("/val/" in name.replace("\\", "/") or name.replace("\\", "/").startswith("val/") for name in names), (
+        "範例要有驗證分堆")
+    used = set()
+    for name in names:
+        if name.endswith(".txt"):
+            for line in archive.read(name).decode().splitlines():
+                if line.strip():
+                    used.add(int(line.split()[0]))
+    id_to_name = data["names"] if isinstance(data["names"], dict) else dict(enumerate(data["names"]))
+    used_names = {id_to_name[i] if i in id_to_name else id_to_name[str(i)] for i in used}
+    assert used_names == {"car", "pedestrian", "bicyclist", "sign"}, "範例的標註要四類都有"
+
+
 def test_a_signed_in_student_can_download_the_local_training_program(client) -> None:
     response = client.get("/downloads/train_yolo.py")
 
@@ -67,11 +97,54 @@ def test_the_brief_page_has_the_steps_and_downloads(client) -> None:
 
     assert COLAB in page, "「在 Colab 開啟」要直接打開 GitHub 上 road-test repo main 的訓練筆記本"
     assert (STUDENT / "train_yolo_colab.ipynb").is_file(), "Colab 連結指的筆記本要在 repo 的 student/ 裡"
-    for link in ["/downloads/0016E5.mp4", "/downloads/train_yolo.py", "submit.html"]:
+    for link in ["/downloads/0016E5.mp4", "/downloads/train_yolo.py", "/downloads/label-sample.zip", "submit.html"]:
         assert f'href="{link}"' in page, f"委託頁要有連到 {link} 的連結"
     assert "Stretch" in page, "注意事項要提醒 Roboflow 匯出時不要選 Stretch"
     for name in ["car", "pedestrian", "bicyclist", "sign"]:
         assert f"<code>{name}</code>" in page, f"委託頁要寫出類別名稱 {name}"
+
+
+def test_the_brief_page_explains_labeling_at_the_top(client) -> None:
+    page = client.get("/brief").text
+    head, _, rest = page.partition('<div class="steps-layout">')
+
+    assert rest, "委託頁要有步驟版面"
+    assert "標註就是在照片上把車子框起來，告訴電腦『這是 car』。電腦看很多張以後，才會自己認。" in head, (
+        "委託頁最上面要用簡單的話說明標註是什麼")
+    assert "為什麼" in head or "才會自己認" in head, "最上面也要說為什麼要做標註"
+    assert "標記" not in page, "委託頁用「標註」，不用「標記」"
+
+
+def test_the_brief_page_shows_a_boxed_image_and_a_good_vs_bad_comparison(client) -> None:
+    page = client.get("/brief").text
+    head, _, rest = page.partition('<div class="steps-layout">')
+    images = re.findall(r'<img\b[^>]*>', head)
+
+    assert rest, "委託頁要有步驟版面"
+    boxed = [tag for tag in images if "框" in tag]
+    assert boxed, "委託頁最上面要有一張框好的圖"
+    assert any("框得好" in tag for tag in images), "最上面要有框得好的對照圖"
+    assert any("框得不好" in tag or "框得差" in tag for tag in images), "最上面要有框得不好的對照圖"
+
+
+def test_the_brief_page_has_a_coding_agent_paste_and_the_label_spec(client) -> None:
+    page = client.get("/brief").text
+
+    assert "訓練" in page and "路考" in page, "委託頁要保留路考目標"
+    assert "做標註工具" in page or "自己做標註工具" in page, "主路徑要寫自己用 AI 做標註工具"
+    assert "標註檢查" in page, "主路徑可以提到標註檢查"
+    paste = page
+    assert "從影片取圖" in paste or "從訓練影片取出" in paste, "貼給 Coding Agent 的那段要寫從影片取圖"
+    assert "畫框" in paste and "類別" in paste, "那段要寫畫框選類別"
+    assert "規定的格式" in paste or "下面的格式" in paste, "那段要寫存成規定的格式"
+    assert "先用簡單的話" in paste and "標註" in paste, "那段要請 AI 先用簡單的話說明標註"
+    assert "data.yaml" in page, "規格要寫資料檔 data.yaml"
+    assert "train" in page and "val" in page, "規格要有訓練分堆和驗證分堆"
+    assert "0 到 1" in page or "0到1" in page, "框的數字是 0 到 1 的中心與寬高"
+    assert "正方形" in page, "要寫不要把幀拉成正方形"
+    assert "Roboflow" in page, "做不出工具的組仍可用 Roboflow"
+    assert "<canvas" not in page, "網站仍然沒有標註畫布"
+    assert "標記" not in page, "委託頁用「標註」，不用「標記」"
 
 
 def test_the_submission_form_moved_to_its_own_page(client) -> None:
