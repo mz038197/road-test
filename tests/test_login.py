@@ -129,7 +129,7 @@ def test_the_brief_has_no_public_static_copy(site) -> None:
     assert site.get("/brief.html").status_code == 404
 
 
-@pytest.mark.parametrize("path", ["/downloads/0016E5.mp4", "/downloads/train_yolo.py"])
+@pytest.mark.parametrize("path", ["/downloads/0016E5.mp4", "/downloads/train_yolo.py", "/downloads/label-sample.zip"])
 def test_downloads_need_a_login(site, path: str) -> None:
     assert site.get(path).status_code == 401
     sign_in(site)

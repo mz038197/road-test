@@ -4,6 +4,7 @@
 """
 import hashlib
 import hmac
+import io
 import json
 import logging
 import mimetypes
@@ -11,6 +12,7 @@ import secrets
 import sqlite3
 import time
 import uuid
+import zipfile
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -544,6 +546,12 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         return page_gate(request) or FileResponse(PAGES / "brief.html", media_type="text/html",
                                                   headers={"Cache-Control": "private, no-cache", "Vary": "Cookie"})
 
+    @app.get("/check")
+    def check(request: Request):
+        """標註檢查頁：登入規則和委託頁相同。檢查在瀏覽器裡跑，主機不收標註資料。"""
+        return page_gate(request) or FileResponse(PAGES / "check.html", media_type="text/html",
+                                                  headers={"Cache-Control": "private, no-cache", "Vary": "Cookie"})
+
     def signed_in(request: Request) -> Identity | TeacherSession:
         """下載要登入（學生或老師）：沒登入或登入失效回 401（失效時清 cookie），router 連不上回 503、不清 cookie。"""
         return signed_in_teacher(request) or require_student(request, identify(request))
@@ -564,6 +572,20 @@ def create_app(data_dir: Path, load_detector: Callable[[Path], Detector], road_t
         if not path.is_file():
             raise HTTPException(404, "找不到訓練程式，請通知老師。")
         return FileResponse(path, media_type="text/x-python; charset=utf-8", filename=path.name)
+
+    @app.get("/downloads/label-sample.zip", dependencies=[Depends(signed_in)])
+    def label_sample():
+        """標註資料小範例：data.yaml、訓練分堆、驗證分堆，四類都有。"""
+        folder = student_dir / "label-sample"
+        if not folder.is_dir():
+            raise HTTPException(404, "找不到標註資料範例，請通知老師。")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(folder.rglob("*")):
+                if path.is_file():
+                    archive.write(path, path.relative_to(folder).as_posix())
+        return Response(buf.getvalue(), media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="label-sample.zip"'})
 
     def managed_class(class_id: int, who: ManagedClasses = Depends(managed)) -> ClassRef:
         klass = next((c for c in who.classes if c.id == class_id), None)

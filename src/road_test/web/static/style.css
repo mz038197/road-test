@@ -201,6 +201,12 @@ body.steps-page main { max-width: var(--page-steps); }
 /* 委託頁第 2 步的類別表：漏看扣分用大字 */
 table.classes td { white-space: normal; vertical-align: top; }
 table.classes td.num { font-size: var(--fs-20); font-weight: 800; color: var(--danger-ink); }
+.label-figure { margin: var(--s-12) 0 0; }
+.label-figure img { display: block; width: 100%; height: auto; border: var(--rule) solid var(--line); border-radius: var(--radius-sm); }
+.label-figure figcaption { margin-top: var(--s-8); color: var(--muted); font-size: var(--fs-14); }
+.label-compare { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-16); margin-top: var(--s-12); }
+pre.paste { overflow: auto; margin: 0; padding: var(--s-12); background: var(--hover); border: var(--rule) solid var(--line);
+  border-radius: var(--radius-sm); font: var(--code-size)/1.5 var(--mono); white-space: pre-wrap; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-12); }
 .pair label { margin-top: 0; }
 @media (max-width: 860px) {
@@ -215,6 +221,7 @@ table.classes td.num { font-size: var(--fs-20); font-weight: 800; color: var(--d
   .step > .step-num { width: var(--step-num-sm); height: var(--step-num-sm); border-radius: var(--radius-sm);
     font-size: var(--fs-20); }
   .pair { grid-template-columns: 1fr; }
+  .label-compare { grid-template-columns: 1fr; }
 }
 
 /* ---- 結果頁的播放器（player.js）：左邊影片，右邊分數和考官紀錄，下面控制列 ---- */

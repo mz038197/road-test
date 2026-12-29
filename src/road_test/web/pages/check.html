@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>標註檢查｜路考網站</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site-header">
+  <a class="brand" href="/"><img src="/logo.svg" alt="" width="28" height="28"><span>路考網站</span></a>
+  <nav id="site-actions" aria-label="帳號"></nav>
+</header>
+<main>
+  <header class="page-head">
+    <a class="back" href="/brief">← 回委託</a>
+    <h1>標註檢查</h1>
+    <p class="muted">選標註資料的資料夾。檢查在你的瀏覽器裡跑，檔案不傳到網站。檢查只看格式，不判斷框得準不準。</p>
+  </header>
+
+  <section class="card">
+    <h2>選資料夾</h2>
+    <p>先把小範例解開，再選那個資料夾。資料夾裡要有 <code>data.yaml</code>、訓練分堆 <code>train</code>、驗證分堆 <code>val</code> 或 <code>valid</code>。</p>
+    <label for="label-folder">標註資料的資料夾</label>
+    <input id="label-folder" type="file" webkitdirectory directory multiple>
+    <p id="check-status" class="muted" hidden></p>
+    <ul id="check-errors" class="error" role="alert" hidden></ul>
+    <p id="check-pass" hidden>通過。格式正確，可以拿去訓練。</p>
+  </section>
+</main>
+<script src="common.js"></script>
+<script src="header.js"></script>
+<script src="check.js"></script>
+</body>
+</html>
