@@ -5,6 +5,7 @@
 import importlib.util
 import json
 import re
+import shutil
 import sys
 import types
 from pathlib import Path
@@ -72,14 +73,81 @@ def test_wrong_class_names_stop_before_training(tmp_path, monkeypatch, fake_ultr
     program = load_program()
     data = write_dataset(tmp_path, names)
 
-    with pytest.raises(SystemExit, match="類別名稱"):
+    with pytest.raises(SystemExit, match="類別名稱") as stopped:
         program.train(data=str(data), model="yolo26n.pt", epochs=1, imgsz=640, batch=-1)
+    message = str(stopped.value)
+    assert "規格" in message, "類別名稱錯誤要指向標註規格"
+    assert "標註檢查" in message, "類別名稱錯誤要指向標註檢查"
+    assert "Roboflow" not in message, "不要再叫學生只能回 Roboflow 修改"
     assert not (tmp_path / FIXED_NAME).exists(), "類別不對就不要訓練，也不要產生模型檔"
 
 
 def notebook_code() -> list[str]:
     nb = json.loads((STUDENT / "train_yolo_colab.ipynb").read_text(encoding="utf-8"))
     return ["".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"]
+
+
+def colab_setup_cells() -> list[str]:
+    program = (STUDENT / "train_yolo.py").read_text(encoding="utf-8")
+    cells = []
+    for cell in notebook_code():
+        if "pip install" in cell or "files.download" in cell or cell.strip() == program.strip():
+            continue
+        cells.append(cell)
+    return cells
+
+
+def run_colab_setup(cells: list[str] | None = None) -> None:
+    namespace = {"__name__": "__main__"}
+    for cell in cells if cells is not None else colab_setup_cells():
+        exec(compile(cell, "train_yolo_colab.ipynb", "exec"), namespace)
+
+
+def put_prepared_dataset(folder: Path) -> Path:
+    folder.mkdir()
+    write_dataset(folder, ["car", "pedestrian", "bicyclist", "sign"])
+    marker = folder / "keep.txt"
+    marker.write_text("prepared", encoding="utf-8")
+    return marker
+
+
+def install_fake_roboflow(monkeypatch, downloaded: dict) -> None:
+    class FakeVersion:
+        def download(self, fmt, location="dataset", overwrite=False):
+            downloaded["fmt"] = fmt
+            downloaded["location"] = location
+            downloaded["overwrite"] = overwrite
+            path = Path(location)
+            if path.exists() and overwrite:
+                shutil.rmtree(path)
+            path.mkdir()
+            write_dataset(path, ["car", "pedestrian", "bicyclist", "sign"])
+
+    class FakeProject:
+        def version(self, number):
+            return FakeVersion()
+
+    class FakeWorkspace:
+        def project(self, name):
+            return FakeProject()
+
+    class FakeRoboflow:
+        def __init__(self, api_key):
+            downloaded["key"] = api_key
+
+        def workspace(self, name):
+            return FakeWorkspace()
+
+    google = types.ModuleType("google")
+    colab = types.ModuleType("google.colab")
+    userdata = types.SimpleNamespace(get=lambda name: "test-key")
+    colab.userdata = userdata
+    google.colab = colab
+    monkeypatch.setitem(sys.modules, "google", google)
+    monkeypatch.setitem(sys.modules, "google.colab", colab)
+    roboflow = types.ModuleType("roboflow")
+    roboflow.Roboflow = FakeRoboflow
+    monkeypatch.setitem(sys.modules, "roboflow", roboflow)
 
 
 def test_the_colab_notebook_runs_the_same_program_and_downloads_the_fixed_name() -> None:
@@ -89,3 +157,44 @@ def test_the_colab_notebook_runs_the_same_program_and_downloads_the_fixed_name()
     assert any(cell.strip() == program.strip() for cell in cells), "Colab 版的訓練那一格要跟 train_yolo.py 一模一樣"
     assert f'files.download("{FIXED_NAME}")' in cells[-1], "最後一格下載固定檔名的模型檔"
     assert not any(re.search(r"^(GROUP|CONF)\s*=", c, re.M) for c in cells), "Colab 版也不用設定組別和 CONF"
+
+
+def test_local_training_still_reads_the_same_data_file() -> None:
+    program = load_program()
+    assert program.DATA == "dataset/data.yaml", "本機訓練仍讀 dataset/data.yaml"
+
+
+def test_colab_uses_prepared_label_data_without_a_roboflow_key(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    marker = put_prepared_dataset(tmp_path / "dataset")
+
+    run_colab_setup()
+
+    assert marker.read_text(encoding="utf-8") == "prepared", "選了備案以外的路時，不能清掉學生已放好的資料"
+    assert (tmp_path / "dataset" / "data.yaml").is_file(), "已放好的標註資料要留著給訓練讀"
+
+
+def test_colab_roboflow_fallback_does_not_wipe_prepared_label_data(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    marker = put_prepared_dataset(tmp_path / "dataset")
+    downloaded = {}
+    install_fake_roboflow(monkeypatch, downloaded)
+    cells = [cell.replace("USE_ROBOFLOW = False", "USE_ROBOFLOW = True") for cell in colab_setup_cells()]
+
+    run_colab_setup(cells)
+
+    assert marker.read_text(encoding="utf-8") == "prepared", "Roboflow 備案也不能清掉學生已放好的資料"
+    assert "fmt" not in downloaded, "資料已放好時不要再下載"
+
+
+def test_colab_can_still_download_from_roboflow_as_fallback(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    downloaded = {}
+    install_fake_roboflow(monkeypatch, downloaded)
+    cells = [cell.replace("USE_ROBOFLOW = False", "USE_ROBOFLOW = True") for cell in colab_setup_cells()]
+
+    run_colab_setup(cells)
+
+    assert downloaded.get("fmt") == "yolov8", "備案仍用 yolov8 格式下載"
+    assert downloaded.get("location") == "dataset", "備案仍下載到 dataset"
+    assert (tmp_path / "dataset" / "data.yaml").is_file(), "備案下載後訓練讀得到資料檔"
