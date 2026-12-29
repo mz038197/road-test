@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 
 const SAMPLE = path.join(__dirname, "../../student/label-sample");
 
@@ -28,6 +29,15 @@ function textOf(result) {
 
 function loadChecker() {
   return require("../../src/road_test/web/static/check.js");
+}
+
+function asValidSplit(files) {
+  return files.map(file => {
+    const nextPath = file.path.replaceAll("val/", "valid/");
+    if (file.path !== "data.yaml") return { ...file, path: nextPath };
+    const text = new TextDecoder().decode(file.bytes).replace("val: val/images", "val: valid/images");
+    return { path: nextPath, bytes: new TextEncoder().encode(text) };
+  });
 }
 
 test("缺少資料檔時用中文說缺少資料檔", async () => {
@@ -123,6 +133,30 @@ test("小範例能通過", async () => {
 
   assert.equal(result.passed, true, textOf(result));
   assert.deepEqual(result.errors, []);
+});
+
+test("驗證分堆用 valid 時，格式正確仍能通過", async () => {
+  const { checkLabelFolder } = loadChecker();
+
+  const result = await checkLabelFolder(asValidSplit(sampleFiles()));
+
+  assert.equal(result.passed, true, textOf(result));
+  assert.deepEqual(result.errors, []);
+});
+
+test("檢查頁一起載入 common.js 和 check.js 時不會因 CLASS_NAMES 重複宣告而失敗", () => {
+  const context = {
+    console,
+    document: { getElementById: () => null, referrer: "" },
+    sessionStorage: { removeItem() {}, getItem() { return null; }, setItem() {} },
+    location: { origin: "https://site.test", pathname: "/check", replace() {} },
+  };
+  vm.createContext(context);
+  const common = fs.readFileSync(path.join(__dirname, "../../src/road_test/web/static/common.js"), "utf8");
+  const check = fs.readFileSync(path.join(__dirname, "../../src/road_test/web/static/check.js"), "utf8");
+
+  vm.runInContext(common, context);
+  vm.runInContext(check, context);
 });
 
 test("沒有框的圖片可以通過", async () => {

@@ -131,7 +131,7 @@
           <h2>訓練</h2>
           <ul>
             <li><strong>Colab（建議）</strong>：按下面的「在 Colab 開啟訓練筆記本」，照筆記本的說明換成 GPU，從頭跑到尾，最後會下載 <code>road-test-model.onnx</code>。</li>
-            <li><strong>自己的電腦</strong>：下載 <code>train_yolo.py</code>，把標註資料資料夾放成同一個資料夾裡的 <code>dataset/</code>，在專案裡 <code>uv add ultralytics</code> 後執行 <code>uv run python train_yolo.py</code>。沒有 NVIDIA 顯卡會很慢，先把 <code>EPOCHS</code> 改成 3 確認資料沒問題，正式訓練到 Colab。</li>
+            <li><strong>自己的電腦</strong>：下載 <code>train_yolo.py</code>，把標註資料資料夾放成同一個資料夾裡的 <code>dataset/</code>。做不出工具、改用 Roboflow 的組，把匯出的壓縮檔解壓成同一個資料夾裡的 <code>dataset/</code>。在專案裡 <code>uv add ultralytics</code> 後執行 <code>uv run python train_yolo.py</code>。沒有 NVIDIA 顯卡會很慢，先把 <code>EPOCHS</code> 改成 3 確認資料沒問題，正式訓練到 Colab。</li>
           </ul>
           <p>兩種跑完都會得到 <code>road-test-model.onnx</code>，就是要交的模型檔。組別和 CONF 不用在訓練程式裡設定，交件時再填。</p>
           <div class="step-actions">
@@ -162,7 +162,7 @@
 
       <section class="card" id="roboflow">
         <h2>Roboflow 備案</h2>
-        <p>做不出標註工具的組，仍可把訓練影片上傳到 Roboflow，抽幀、畫框，再匯出 YOLO。類別名稱仍要是 <code>car</code>、<code>pedestrian</code>、<code>bicyclist</code>、<code>sign</code>。匯出時 Resize <strong>不要選 Stretch</strong>。</p>
+        <p>做不出標註工具的組，仍可把訓練影片上傳到 Roboflow，抽幀、畫框，再匯出 YOLO。類別名稱仍要是 <code>car</code>、<code>pedestrian</code>、<code>bicyclist</code>、<code>sign</code>。匯出時 Resize <strong>不要選 Stretch</strong>。把匯出的壓縮檔解壓成 <code>dataset/</code>，再照上面的訓練步驟跑。</p>
       </section>
 
       <section class="card" id="scoring">

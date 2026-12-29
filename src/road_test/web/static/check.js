@@ -6,7 +6,7 @@ function normalizePath(path) {
 
 function stripRoot(files) {
   const paths = files.map(file => normalizePath(file.path));
-  if (paths.some(path => path === "data.yaml" || path.startsWith("train/") || path.startsWith("val/"))) {
+  if (paths.some(path => path === "data.yaml" || path.startsWith("train/") || isValSplit(path))) {
     return files.map((file, i) => ({ ...file, path: paths[i] }));
   }
   const roots = new Set(paths.map(path => path.split("/")[0]).filter(Boolean));
@@ -22,7 +22,11 @@ function decodeText(bytes) {
   return new TextDecoder("utf-8").decode(bytes);
 }
 
-const CLASS_NAMES = ["car", "pedestrian", "bicyclist", "sign"];
+const LABEL_CLASS_NAMES = ["car", "pedestrian", "bicyclist", "sign"];
+
+function isValSplit(path) {
+  return path.startsWith("val/") || path.startsWith("valid/");
+}
 
 function parseNames(text) {
   const lines = text.split(/\r?\n/);
@@ -49,7 +53,7 @@ function parseNames(text) {
 }
 
 function sameClasses(names) {
-  return names.length === CLASS_NAMES.length && CLASS_NAMES.every(name => names.includes(name));
+  return names.length === LABEL_CLASS_NAMES.length && LABEL_CLASS_NAMES.every(name => names.includes(name));
 }
 
 const IMAGE_EXT = /\.(jpe?g|png)$/i;
@@ -93,7 +97,7 @@ function imageSize(bytes) {
 
 function imageFiles(folder) {
   return folder
-    .filter(file => (file.path.startsWith("train/images/") || file.path.startsWith("val/images/")) && IMAGE_EXT.test(file.path))
+    .filter(file => (file.path.startsWith("train/images/") || file.path.startsWith("val/images/") || file.path.startsWith("valid/images/")) && IMAGE_EXT.test(file.path))
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
@@ -121,7 +125,7 @@ async function checkLabelFolder(files) {
   const names = parseNames(decodeText(dataFile.bytes));
   if (!sameClasses(names)) errors.push("類別名稱不對。類別名稱必須剛好是 car、pedestrian、bicyclist、sign。");
   const hasTrain = folder.some(file => file.path.startsWith("train/images/") || file.path.startsWith("train/labels/"));
-  const hasVal = folder.some(file => file.path.startsWith("val/images/") || file.path.startsWith("val/labels/"));
+  const hasVal = folder.some(file => file.path.startsWith("val/images/") || file.path.startsWith("val/labels/") || file.path.startsWith("valid/images/") || file.path.startsWith("valid/labels/"));
   if (!hasTrain) errors.push("缺少訓練分堆 train。");
   if (!hasVal) errors.push("缺少驗證分堆 val。");
   const byPath = new Map(folder.map(file => [file.path, file]));
@@ -146,7 +150,7 @@ async function checkLabelFolder(files) {
         break;
       }
       const className = names[parts[0]];
-      if (!className || !CLASS_NAMES.includes(className)) {
+      if (!className || !LABEL_CLASS_NAMES.includes(className)) {
         errors.push(`第 ${n} 張的類別編號不是四類之一。`);
         break;
       }
@@ -160,12 +164,12 @@ async function checkLabelFolder(files) {
   const imageStems = new Set(imageFiles(folder).map(file => file.path.replace(IMAGE_EXT, "")));
   for (const file of folder) {
     if (!file.path.endsWith(".txt")) continue;
-    if (!file.path.startsWith("train/labels/") && !file.path.startsWith("val/labels/")) continue;
+    if (!file.path.startsWith("train/labels/") && !file.path.startsWith("val/labels/") && !file.path.startsWith("valid/labels/")) continue;
     const stem = file.path.replace("/labels/", "/images/").replace(/\.txt$/, "");
     if (!imageStems.has(stem)) errors.push(`標註檔 ${file.path} 沒有對應圖片。`);
   }
   if (hasTrain && hasVal) {
-    for (const name of CLASS_NAMES) {
+    for (const name of LABEL_CLASS_NAMES) {
       if (!used.has(name)) errors.push(`少了 ${name}。`);
     }
   }

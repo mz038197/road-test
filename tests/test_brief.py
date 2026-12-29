@@ -143,6 +143,8 @@ def test_the_brief_page_has_a_coding_agent_paste_and_the_label_spec(client) -> N
     assert "0 到 1" in page or "0到1" in page, "框的數字是 0 到 1 的中心與寬高"
     assert "正方形" in page, "要寫不要把幀拉成正方形"
     assert "Roboflow" in page, "做不出工具的組仍可用 Roboflow"
+    assert "dataset/" in page, "本機訓練仍把資料放成 dataset/"
+    assert "解壓" in page, "備案要把 Roboflow 匯出的壓縮檔解壓成 dataset/"
     assert "<canvas" not in page, "網站仍然沒有標註畫布"
     assert "標記" not in page, "委託頁用「標註」，不用「標記」"
 
