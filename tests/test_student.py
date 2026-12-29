@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import types
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -162,6 +163,20 @@ def test_the_colab_notebook_runs_the_same_program_and_downloads_the_fixed_name()
 def test_local_training_still_reads_the_same_data_file() -> None:
     program = load_program()
     assert program.DATA == "dataset/data.yaml", "本機訓練仍讀 dataset/data.yaml"
+
+
+def test_colab_unzips_dataset_zip_when_the_folder_is_not_there(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    sample = STUDENT / "label-sample"
+    archive = tmp_path / "dataset.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        for path in sample.rglob("*"):
+            if path.is_file():
+                zipped.write(path, Path("dataset") / path.relative_to(sample))
+
+    run_colab_setup()
+
+    assert (tmp_path / "dataset" / "data.yaml").is_file(), "上傳 dataset.zip 後，那一格要解壓出 dataset/data.yaml"
 
 
 def test_colab_uses_prepared_label_data_without_a_roboflow_key(tmp_path, monkeypatch) -> None:

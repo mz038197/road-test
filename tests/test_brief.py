@@ -139,6 +139,8 @@ def test_the_brief_page_has_a_coding_agent_paste_and_the_label_spec(client) -> N
     assert "規定的格式" in paste or "下面的格式" in paste, "那段要寫存成規定的格式"
     assert "先用簡單的話" in paste and "標註" in paste, "那段要請 AI 先用簡單的話說明標註"
     assert "data.yaml" in page, "規格要寫資料檔 data.yaml"
+    assert "path: dataset" in page, "貼給 Coding Agent 的那段要寫 path: dataset"
+    assert "path: ." in page, "那段要提醒不要寫 path: ."
     assert "train" in page and "val" in page, "規格要有訓練分堆和驗證分堆"
     assert "0 到 1" in page or "0到1" in page, "框的數字是 0 到 1 的中心與寬高"
     assert "正方形" in page, "要寫不要把幀拉成正方形"

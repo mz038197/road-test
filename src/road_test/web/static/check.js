@@ -105,6 +105,10 @@ function labelPath(imagePath) {
   return imagePath.replace("/images/", "/labels/").replace(IMAGE_EXT, ".txt");
 }
 
+function imageName(path) {
+  return path.split("/").pop();
+}
+
 function boxOutside(cx, cy, w, h) {
   const x1 = cx - w / 2;
   const y1 = cy - h / 2;
@@ -132,8 +136,9 @@ async function checkLabelFolder(files) {
   const used = new Set();
   imageFiles(folder).forEach((file, index) => {
     const n = index + 1;
+    const name = imageName(file.path);
     if (!imageSize(file.bytes)) {
-      errors.push(`第 ${n} 張圖片讀不進來。`);
+      errors.push(`第 ${n} 張（${name}）圖片讀不進來。`);
       return;
     }
     const label = byPath.get(labelPath(file.path));
@@ -143,17 +148,17 @@ async function checkLabelFolder(files) {
       if (!line) continue;
       const parts = line.split(/\s+/).map(Number);
       if (parts.length < 5 || parts.some(value => Number.isNaN(value))) {
-        errors.push(`第 ${n} 張的標註格式不對。`);
+        errors.push(`第 ${n} 張（${name}）的標註格式不對。`);
         break;
       }
       const className = names[parts[0]];
       if (!className || !LABEL_CLASS_NAMES.includes(className)) {
-        errors.push(`第 ${n} 張的類別編號不是四類之一。`);
+        errors.push(`第 ${n} 張（${name}）的類別編號不是四類之一。`);
         break;
       }
       used.add(className);
       if (boxOutside(parts[1], parts[2], parts[3], parts[4])) {
-        errors.push(`第 ${n} 張的框超出圖片。`);
+        errors.push(`第 ${n} 張（${name}）的框超出圖片。`);
         break;
       }
     }

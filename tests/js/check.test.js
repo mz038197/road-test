@@ -89,7 +89,7 @@ test("缺少驗證分堆時用中文說缺少驗證分堆", async () => {
 test("圖片讀不進來時用中文說是哪一張", async () => {
   const { checkLabelFolder } = loadChecker();
   const files = sampleFiles().map(file => {
-    if (file.path !== "train/images/cars.jpg") return file;
+    if (file.path !== "train/images/street-060.jpg") return file;
     return { path: file.path, bytes: new TextEncoder().encode("這不是圖片") };
   });
 
@@ -97,21 +97,20 @@ test("圖片讀不進來時用中文說是哪一張", async () => {
 
   assert.equal(result.passed, false);
   assert.match(textOf(result), /讀不進來/);
-  assert.match(textOf(result), /第 \d+ 張/);
+  assert.match(textOf(result), /第 \d+ 張（street-060\.jpg）/);
 });
 
 test("框超出圖片時用中文說是哪一張", async () => {
   const { checkLabelFolder } = loadChecker();
   const files = sampleFiles().map(file => {
-    if (file.path !== "train/labels/cars.txt") return file;
+    if (file.path !== "train/labels/street-060.txt") return file;
     return { path: file.path, bytes: new TextEncoder().encode("0 0.99 0.5 0.4 0.2\n") };
   });
 
   const result = await checkLabelFolder(files);
 
   assert.equal(result.passed, false);
-  assert.match(textOf(result), /框超出圖片/);
-  assert.match(textOf(result), /第 \d+ 張/);
+  assert.match(textOf(result), /第 \d+ 張（street-060\.jpg）的框超出圖片/);
 });
 
 test("整份資料沒用過 sign 時用中文說少了 sign", async () => {
@@ -135,6 +134,14 @@ test("小範例能通過", async () => {
 
   assert.equal(result.passed, true, textOf(result));
   assert.deepEqual(result.errors, []);
+});
+
+test("小範例的訓練圖不是同一張照片", () => {
+  const images = sampleFiles().filter(file => file.path.startsWith("train/images/"));
+  const hashes = new Set(images.map(file => Buffer.from(file.bytes).toString("base64")));
+
+  assert.ok(images.length >= 3, "小範例要有幾張不同的訓練圖");
+  assert.equal(hashes.size, images.length, "小範例的訓練圖不能是同一張照片");
 });
 
 test("驗證分堆用 valid 時，格式正確仍能通過", async () => {
@@ -164,7 +171,7 @@ test("檢查頁一起載入 common.js 和 check.js 時不會因 CLASS_NAMES 重�
 test("沒有框的圖片可以通過", async () => {
   const { checkLabelFolder } = loadChecker();
   const files = sampleFiles();
-  const cars = files.find(file => file.path === "train/images/cars.jpg");
+  const cars = files.find(file => file.path === "train/images/street-060.jpg");
   files.push({ path: "train/images/empty.jpg", bytes: cars.bytes });
   files.push({ path: "train/labels/empty.txt", bytes: new TextEncoder().encode("") });
 
@@ -185,12 +192,14 @@ test("選到的資料夾名稱在路徑前面時，小範例仍能通過", async
 test("第 12 張的框超出圖片時，錯誤寫出第 12 張", async () => {
   const { checkLabelFolder } = loadChecker();
   const files = sampleFiles();
-  const cars = files.find(file => file.path === "train/images/cars.jpg");
+  const cars = files.find(file => file.path === "train/images/street-060.jpg");
   const label = new TextEncoder().encode("0 0.5 0.5 0.2 0.2\n");
-  for (let i = 1; i <= 7; i += 1) {
-    const stem = `extra-${String(i).padStart(2, "0")}`;
+  let extra = 1;
+  while (files.filter(file => /\/images\/.+\.jpg$/.test(file.path)).length < 12) {
+    const stem = `extra-${String(extra).padStart(2, "0")}`;
     files.push({ path: `train/images/${stem}.jpg`, bytes: cars.bytes });
     files.push({ path: `train/labels/${stem}.txt`, bytes: label });
+    extra += 1;
   }
   files.sort((a, b) => a.path.localeCompare(b.path));
   const images = files.filter(file => /\/images\/.+\.jpg$/.test(file.path)).map(file => file.path).sort();
@@ -205,7 +214,7 @@ test("第 12 張的框超出圖片時，錯誤寫出第 12 張", async () => {
   const result = await checkLabelFolder(mutated);
 
   assert.equal(result.passed, false);
-  assert.match(textOf(result), /第 12 張的框超出圖片/);
+  assert.match(textOf(result), /第 12 張（[^）]+）的框超出圖片/);
 });
 
 test("標註檔沒有對應圖片時用中文說出來", async () => {
@@ -222,7 +231,7 @@ test("標註檔沒有對應圖片時用中文說出來", async () => {
 test("類別編號不是四類之一時用中文說是哪一張", async () => {
   const { checkLabelFolder } = loadChecker();
   const files = sampleFiles().map(file => {
-    if (file.path !== "train/labels/cars.txt") return file;
+    if (file.path !== "train/labels/street-060.txt") return file;
     return { path: file.path, bytes: new TextEncoder().encode("9 0.5 0.5 0.2 0.2\n") };
   });
 
@@ -235,7 +244,7 @@ test("類別編號不是四類之一時用中文說是哪一張", async () => {
 
 test("沒有標註檔的圖片當作沒有東西，可以通過", async () => {
   const { checkLabelFolder } = loadChecker();
-  const files = sampleFiles().filter(file => file.path !== "train/labels/cars.txt");
+  const files = sampleFiles().filter(file => file.path !== "train/labels/street-060.txt");
 
   const result = await checkLabelFolder(files);
 
@@ -246,7 +255,7 @@ test("沒有標註檔的圖片當作沒有東西，可以通過", async () => {
 test("小範例拿掉一張空圖的標註檔後仍能通過", async () => {
   const { checkLabelFolder } = loadChecker();
   const files = sampleFiles();
-  const cars = files.find(file => file.path === "train/images/cars.jpg");
+  const cars = files.find(file => file.path === "train/images/street-060.jpg");
   files.push({ path: "train/images/empty.jpg", bytes: cars.bytes });
 
   const result = await checkLabelFolder(files);
@@ -258,7 +267,7 @@ test("小範例拿掉一張空圖的標註檔後仍能通過", async () => {
 test("標註行格式不對時用中文說是哪一張", async () => {
   const { checkLabelFolder } = loadChecker();
   const files = sampleFiles().map(file => {
-    if (file.path !== "val/labels/mix.txt") return file;
+    if (file.path !== "val/labels/street-300.txt") return file;
     return { path: file.path, bytes: new TextEncoder().encode("這一行不是框\n") };
   });
 

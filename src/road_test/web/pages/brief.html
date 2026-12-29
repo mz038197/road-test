@@ -81,6 +81,7 @@
 規定的格式：
 - 資料夾裡有資料檔 data.yaml、訓練分堆 train、驗證分堆 val。
 - train 和 val 裡各有 images 和 labels。
+- data.yaml 放在 dataset/ 裡。path: dataset 表示從執行訓練的資料夾去找 dataset/。train: train/images，val: val/images。不要寫 path: . ，不然訓練程式會到執行訓練的資料夾找圖，找不到 dataset/ 裡的圖。
 - data.yaml 寫四個類別名稱：car、pedestrian、bicyclist、sign。大小寫要一樣。順序可以不同。
 - 每張圖對一個同名的 .txt。一行一個框。沒有東西的圖可以留空的標註檔，或不寫框。
 - 每一行是：類別編號、中心 x、中心 y、寬、高。後面四個數字是 0 到 1，不是像素。
