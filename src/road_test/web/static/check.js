@@ -127,7 +127,7 @@ async function checkLabelFolder(files) {
   const hasTrain = folder.some(file => file.path.startsWith("train/images/") || file.path.startsWith("train/labels/"));
   const hasVal = folder.some(file => file.path.startsWith("val/images/") || file.path.startsWith("val/labels/") || file.path.startsWith("valid/images/") || file.path.startsWith("valid/labels/"));
   if (!hasTrain) errors.push("缺少訓練分堆 train。");
-  if (!hasVal) errors.push("缺少驗證分堆 val。");
+  if (!hasVal) errors.push("缺少驗證分堆 val 或 valid。");
   const byPath = new Map(folder.map(file => [file.path, file]));
   const used = new Set();
   imageFiles(folder).forEach((file, index) => {
@@ -137,10 +137,7 @@ async function checkLabelFolder(files) {
       return;
     }
     const label = byPath.get(labelPath(file.path));
-    if (!label) {
-      errors.push(`第 ${n} 張沒有對應的標註檔。`);
-      return;
-    }
+    if (!label) return;
     for (const raw of decodeText(label.bytes).split(/\r?\n/)) {
       const line = raw.trim();
       if (!line) continue;

@@ -82,6 +82,8 @@ test("缺少驗證分堆時用中文說缺少驗證分堆", async () => {
 
   assert.equal(result.passed, false);
   assert.match(textOf(result), /驗證/);
+  assert.match(textOf(result), /val/);
+  assert.match(textOf(result), /valid/);
 });
 
 test("圖片讀不進來時用中文說是哪一張", async () => {
@@ -231,15 +233,26 @@ test("類別編號不是四類之一時用中文說是哪一張", async () => {
   assert.match(textOf(result), /第 \d+ 張/);
 });
 
-test("圖片沒有對應標註檔時用中文說是哪一張", async () => {
+test("沒有標註檔的圖片當作沒有東西，可以通過", async () => {
   const { checkLabelFolder } = loadChecker();
   const files = sampleFiles().filter(file => file.path !== "train/labels/cars.txt");
 
   const result = await checkLabelFolder(files);
 
-  assert.equal(result.passed, false);
-  assert.match(textOf(result), /標註檔/);
-  assert.match(textOf(result), /第 \d+ 張/);
+  assert.equal(result.passed, true, textOf(result));
+  assert.deepEqual(result.errors, []);
+});
+
+test("小範例拿掉一張空圖的標註檔後仍能通過", async () => {
+  const { checkLabelFolder } = loadChecker();
+  const files = sampleFiles();
+  const cars = files.find(file => file.path === "train/images/cars.jpg");
+  files.push({ path: "train/images/empty.jpg", bytes: cars.bytes });
+
+  const result = await checkLabelFolder(files);
+
+  assert.equal(result.passed, true, textOf(result));
+  assert.deepEqual(result.errors, []);
 });
 
 test("標註行格式不對時用中文說是哪一張", async () => {

@@ -32,6 +32,7 @@ def test_the_check_page_lets_the_user_pick_a_label_data_folder(client) -> None:
     assert 'type="file"' in page, "檢查頁要有選檔欄"
     assert "webkitdirectory" in page, "檢查頁要能選標註資料的資料夾"
     assert "標註資料" in page, "選檔欄要寫出選的是標註資料"
+    assert "val" in page and "valid" in page, "檢查頁要寫驗證分堆可以是 val 或 valid"
 
 
 def test_the_check_page_does_not_accept_zip(client) -> None:
