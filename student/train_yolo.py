@@ -7,7 +7,7 @@ import shutil
 import yaml
 
 # 設定
-DATA = "dataset/data.yaml"  # Roboflow 匯出（YOLO 格式）解壓後裡面的 data.yaml
+DATA = "dataset/data.yaml"  # 標註資料資料夾裡的 data.yaml
 MODEL = "yolo26n.pt"        # 從哪個預訓練模型開始：n 最小最快，s、m 越來越大
 EPOCHS = 100                # 沒有 NVIDIA 顯卡只能用 CPU，一輪要一分鐘以上；先用 3 確認資料沒問題，正式訓練到 Colab
 IMGSZ = 640                 # 訓練時圖片縮放成的大小；號誌很小，調大看得比較清楚，但比較慢
@@ -23,7 +23,7 @@ def check_classes(data):
     names = set(names.values() if isinstance(names, dict) else names)
     if names != CLASSES:
         raise SystemExit(f"類別名稱跟標註規範不一樣：多了 {names - CLASSES or '無'}，少了 {CLASSES - names or '無'}。"
-                         "類別名稱要是 car、pedestrian、bicyclist、sign，請回 Roboflow 改類別名稱後重新匯出。")
+                         "類別名稱要是 car、pedestrian、bicyclist、sign。請對照委託頁的規格，並先做標註檢查。")
 
 
 def train(data, model, epochs, imgsz, batch):
